@@ -17,6 +17,7 @@ import {
 	obterMesAnoAnterior,
 	obterMesAnoDaDataCivilUTC,
 	obterHojeDataCivilUTC,
+	obterJanelaVencimentos,
 	type MesAno,
 } from "~/lib/mes-ano";
 import { formatCurrencyBRL } from "~/lib/formatters";
@@ -39,7 +40,7 @@ import {
 } from "~/components/ui/chart";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { TrendingUp, TrendingDown } from "lucide-react";
+import { TrendingUp, TrendingDown, CalendarClock, Barcode } from "lucide-react";
 import { getEstoques } from "~/models/estoque";
 import React from "react";
 import { Link } from "react-router";
@@ -391,7 +392,45 @@ export async function loader() {
 		opcoesMesAno,
 		estoques,
 		contasAPagar: resumirContasAPagar(await getContasAPagar()),
+		vencimentos: await carregarVencimentos(),
 	};
+}
+
+/** Boletos em aberto que vencem hoje (ou no fim de semana sáb → seg). */
+async function carregarVencimentos() {
+	const janela = obterJanelaVencimentos();
+	const contas = await getContasAPagar({ de: janela.de, ate: janela.ate });
+	const itens = contas
+		.map((c) => ({
+			id: c.id,
+			fornecedor: c.fornecedor ?? null,
+			descricao: c.descricao ?? null,
+			loja: c.loja ?? null,
+			valor: Number(c.valor || 0),
+			data: c.data ? c.data.toISOString().slice(0, 10) : null,
+			boleto: c.boleto || null,
+		}))
+		.sort((a, b) => (a.data ?? "").localeCompare(b.data ?? ""));
+	return {
+		...janela,
+		itens,
+		total: itens.reduce((soma, i) => soma + i.valor, 0),
+	};
+}
+
+const DIAS_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+/** `2026-12-05` → `sáb 05/12` (data civil, sem fuso). */
+function formatarDiaVencimento(iso: string) {
+	const [y, m, d] = iso.split("-").map(Number);
+	const dia = DIAS_SEMANA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+	return `${dia} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+}
+
+function urlBoleto(id: string, boleto: string) {
+	return boleto.startsWith("http://") || boleto.startsWith("https://")
+		? boleto
+		: `/despesas/boleto/${id}`;
 }
 
 /**
@@ -448,6 +487,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 		mesAno,
 		estoques,
 		contasAPagar,
+		vencimentos,
 	} = loaderData;
 	const mesAnoContext = useMesAnoContext();
 	const mesAnoSelecionado = mesAnoContext?.mesAno ?? mesAno;
@@ -523,6 +563,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 
 	return (
 		<div className='container mt-4 mx-auto flex flex-col gap-4'>
+			<VencimentosCard vencimentos={vencimentos} />
 			<div className='*:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card dark:*:data-[slot=card]:bg-card grid grid-cols-1 gap-4 px-4 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:shadow-xs *:data-[slot=card]:overflow-hidden md:grid-cols-2 lg:grid-cols-3 lg:px-6'>
 				<Card className='@container/card'>
 					<CardHeader>
@@ -860,6 +901,88 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 						</LineChart>
 					</ChartContainer>
 				</CardContent>
+			</Card>
+		</div>
+	);
+}
+
+function VencimentosCard({
+	vencimentos,
+}: {
+	vencimentos: Route.ComponentProps["loaderData"]["vencimentos"];
+}) {
+	const { de, ate, itens, total } = vencimentos;
+	const periodo =
+		de === ate
+			? "hoje"
+			: `de ${formatarDiaVencimento(de)} a ${formatarDiaVencimento(ate)}`;
+	const linkLista = `/contas_a_pagar?de=${de}&ate=${ate}`;
+
+	return (
+		<div className='px-4 lg:px-6'>
+			<Card
+				className={
+					itens.length > 0
+						? "border-amber-400/60 bg-amber-50/60 dark:bg-amber-950/20"
+						: undefined
+				}>
+				<CardHeader>
+					<CardDescription className='flex items-center gap-2'>
+						<CalendarClock className='size-4' />
+						<Link to={linkLista} className='hover:underline'>
+							Vencimentos {periodo}
+						</Link>
+					</CardDescription>
+					<CardTitle className='text-xl tabular-nums font-light font-mono'>
+						{itens.length > 0
+							? formatCurrencyBRL(total)
+							: "Nada vencendo"}
+					</CardTitle>
+					{itens.length > 0 ? (
+						<CardAction>
+							<Badge variant='outline' className='whitespace-nowrap text-xs'>
+								{itens.length} {itens.length === 1 ? "título" : "títulos"}
+							</Badge>
+						</CardAction>
+					) : null}
+				</CardHeader>
+				{itens.length > 0 ? (
+					<CardContent>
+						<ul className='divide-y text-sm'>
+							{itens.map((item) => (
+								<li key={item.id} className='flex items-center gap-3 py-2'>
+									{de !== ate && item.data ? (
+										<span className='w-20 shrink-0 text-muted-foreground'>
+											{formatarDiaVencimento(item.data)}
+										</span>
+									) : null}
+									<span className='min-w-0 flex-1 truncate'>
+										{item.fornecedor || item.descricao || "—"}
+										{item.fornecedor && item.descricao ? (
+											<span className='text-muted-foreground'> · {item.descricao}</span>
+										) : null}
+										{item.loja ? (
+											<span className='text-muted-foreground'> · {item.loja}</span>
+										) : null}
+									</span>
+									{item.boleto ? (
+										<a
+											href={urlBoleto(item.id, item.boleto)}
+											target='_blank'
+											rel='noopener noreferrer'
+											title='Ver boleto'
+											className='text-orange-500 hover:text-orange-600'>
+											<Barcode className='size-4' />
+										</a>
+									) : null}
+									<span className='w-28 shrink-0 text-right font-mono tabular-nums'>
+										{formatCurrencyBRL(item.valor)}
+									</span>
+								</li>
+							))}
+						</ul>
+					</CardContent>
+				) : null}
 			</Card>
 		</div>
 	);

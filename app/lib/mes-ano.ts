@@ -75,3 +75,23 @@ export function parseMesAnoValue(value: string) {
 	}
 	return { mes: Number(match[1]), ano: Number(match[2]) };
 }
+
+/**
+ * Dias de vencimento a destacar na home, como datas civis `YYYY-MM-DD`
+ * (inclusivas). Em dia útil (ter–sex) é só hoje. No fim de semana e na
+ * segunda é sáb → seg: boleto que vence no sábado ou domingo pode ser pago
+ * na segunda sem juros, então os três dias se pagam juntos.
+ */
+export function obterJanelaVencimentos(): { de: string; ate: string } {
+	const hoje = obterHojeDataCivilUTC();
+	const diaSemana = hoje.getUTCDay(); // 0 = dom, 1 = seg, 6 = sáb
+	const deslocar = (dias: number) => {
+		const d = new Date(hoje);
+		d.setUTCDate(d.getUTCDate() + dias);
+		return d.toISOString().slice(0, 10);
+	};
+	if (diaSemana === 6) return { de: deslocar(0), ate: deslocar(2) };
+	if (diaSemana === 0) return { de: deslocar(-1), ate: deslocar(1) };
+	if (diaSemana === 1) return { de: deslocar(-2), ate: deslocar(0) };
+	return { de: deslocar(0), ate: deslocar(0) };
+}
