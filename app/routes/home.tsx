@@ -9,7 +9,11 @@ import {
 	ehTransferenciaEntreLojas,
 } from "~/utils/financeiro";
 import { getCompras } from "~/models/compras.server";
-import { getContasAPagar, getDespesas } from "~/models/despesas.server";
+import {
+	getContasAPagar,
+	getDespesas,
+	getVencimentosDoDia,
+} from "~/models/despesas.server";
 import { useMesAnoContext } from "~/context/mes-ano-context";
 import {
 	isMesmoMesAnoDataCivilUTC,
@@ -17,7 +21,7 @@ import {
 	obterMesAnoAnterior,
 	obterMesAnoDaDataCivilUTC,
 	obterHojeDataCivilUTC,
-	obterJanelaVencimentos,
+	formatarDiaVencimento,
 	type MesAno,
 } from "~/lib/mes-ano";
 import { formatCurrencyBRL } from "~/lib/formatters";
@@ -392,39 +396,8 @@ export async function loader() {
 		opcoesMesAno,
 		estoques,
 		contasAPagar: resumirContasAPagar(await getContasAPagar()),
-		vencimentos: await carregarVencimentos(),
+		vencimentos: await getVencimentosDoDia(),
 	};
-}
-
-/** Boletos em aberto que vencem hoje (ou no fim de semana sáb → seg). */
-async function carregarVencimentos() {
-	const janela = obterJanelaVencimentos();
-	const contas = await getContasAPagar({ de: janela.de, ate: janela.ate });
-	const itens = contas
-		.map((c) => ({
-			id: c.id,
-			fornecedor: c.fornecedor ?? null,
-			descricao: c.descricao ?? null,
-			loja: c.loja ?? null,
-			valor: Number(c.valor || 0),
-			data: c.data ? c.data.toISOString().slice(0, 10) : null,
-			boleto: c.boleto || null,
-		}))
-		.sort((a, b) => (a.data ?? "").localeCompare(b.data ?? ""));
-	return {
-		...janela,
-		itens,
-		total: itens.reduce((soma, i) => soma + i.valor, 0),
-	};
-}
-
-const DIAS_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-
-/** `2026-12-05` → `sáb 05/12` (data civil, sem fuso). */
-function formatarDiaVencimento(iso: string) {
-	const [y, m, d] = iso.split("-").map(Number);
-	const dia = DIAS_SEMANA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-	return `${dia} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
 }
 
 function urlBoleto(id: string, boleto: string) {

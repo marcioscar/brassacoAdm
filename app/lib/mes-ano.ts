@@ -95,3 +95,12 @@ export function obterJanelaVencimentos(): { de: string; ate: string } {
 	if (diaSemana === 1) return { de: deslocar(-2), ate: deslocar(0) };
 	return { de: deslocar(0), ate: deslocar(0) };
 }
+
+const DIAS_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+/** `2026-12-05` → `sáb 05/12` (data civil, sem fuso). */
+export function formatarDiaVencimento(iso: string) {
+	const [y, m, d] = iso.split("-").map(Number);
+	const dia = DIAS_SEMANA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+	return `${dia} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+}

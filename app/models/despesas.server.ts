@@ -1,6 +1,6 @@
 import { db } from "~/db.server";
 import { z } from "zod";
-import { obterHojeDataCivilUTC } from "~/lib/mes-ano";
+import { obterHojeDataCivilUTC, obterJanelaVencimentos } from "~/lib/mes-ano";
 
 const formSchema = z.object({
 	conta: z.string().min(1),
@@ -136,4 +136,26 @@ export async function updateDespesaPartial(
 	}>,
 ) {
 	return db.despesas.update({ where: { id }, data });
+}
+
+/** Boletos em aberto que vencem hoje (ou no fim de semana sáb → seg). */
+export async function getVencimentosDoDia() {
+	const janela = obterJanelaVencimentos();
+	const contas = await getContasAPagar({ de: janela.de, ate: janela.ate });
+	const itens = contas
+		.map((c) => ({
+			id: c.id,
+			fornecedor: c.fornecedor ?? null,
+			descricao: c.descricao ?? null,
+			loja: c.loja ?? null,
+			valor: Number(c.valor || 0),
+			data: c.data ? c.data.toISOString().slice(0, 10) : null,
+			boleto: c.boleto || null,
+		}))
+		.sort((a, b) => (a.data ?? "").localeCompare(b.data ?? ""));
+	return {
+		...janela,
+		itens,
+		total: itens.reduce((soma, i) => soma + i.valor, 0),
+	};
 }
