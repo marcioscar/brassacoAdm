@@ -18,7 +18,7 @@ import { ehTransferenciaEntreLojas } from "~/utils/financeiro";
  * - stone: parcelas de cartão ainda não pagas, pelo valor líquido e pela data
  *   prevista que a própria Stone informou;
  * - cartao_estimado: vendas de cartão do PDV que a Stone ainda não informou
- *   (as de hoje, e todas as da SDS, que ainda não tem chave), com prazo e taxa
+ *   (as de hoje, e as de loja sem chave), com prazo e taxa
  *   de `ESTIMATIVA_CARTAO`;
  * - inter_cobranca: boletos/pix-cobrança que o PDV gerou no Inter (vendas a prazo);
  * - inter_boleto: os outros boletos emitidos no Inter.
@@ -173,7 +173,7 @@ type VendaBruta = {
 
 /**
  * Vendas de cartão do PDV que a Stone ainda não informou. Por loja: depois do
- * último arquivo baixado da máquina dela; sem Stone (SDS), os últimos 31 dias.
+ * último arquivo baixado da máquina dela; sem Stone, os últimos 31 dias.
  */
 async function entradasCartaoEstimado(hoje: Date, ate: Date, status: StatusMaquinaStone[]) {
 	const lojasComStone = new Map<string, Date>();
@@ -214,7 +214,7 @@ async function entradasCartaoEstimado(hoje: Date, ate: Date, status: StatusMaqui
 			if (!(p.valor > 0)) continue;
 			const regra = ESTIMATIVA_CARTAO[p.forma as "debito" | "credito"];
 			const data = proximoDiaUtil(somarDiasCivil(diaVenda, regra.dias));
-			// Data já passada: a SDS (sem Stone) já recebeu; nas lojas com Stone não acontece.
+			// Data já passada: loja sem Stone já recebeu; nas lojas com Stone não acontece.
 			if (data < hoje || data > ate) continue;
 			itens.push({
 				data: dataCivilISO(data),
