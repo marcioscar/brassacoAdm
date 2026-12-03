@@ -205,7 +205,14 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 											</TableCell>
 											<TableCell className='text-sm text-muted-foreground'>
 												{rotuloConta(m)}
-												{m.depositos.length > 1 ? ` (${m.depositos.length} depósitos)` : ""}
+												{m.depositos.length > 1 ? (
+													// Um valor por depósito, como cada linha aparece no extrato do Bradesco.
+													<span className='mt-0.5 flex flex-wrap gap-x-3 font-mono text-xs tabular-nums'>
+														{m.depositos.map((dep, j) => (
+															<span key={dep.id ?? j}>{formatCurrencyBRL(dep.valor)}</span>
+														))}
+													</span>
+												) : null}
 											</TableCell>
 											<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(m.valor)}</TableCell>
 											<TableCell>
