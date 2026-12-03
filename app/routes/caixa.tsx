@@ -5,6 +5,7 @@ import type { Route } from "./+types/caixa";
 import { dataCivilISO, obterHojeDataCivilUTC, somarDiasCivil } from "~/lib/mes-ano";
 import { formatCurrencyBRL } from "~/lib/formatters";
 import { CONTAS_DESPESA } from "~/lib/despesas";
+import { INICIO_FLUXO } from "~/lib/fluxo";
 import {
 	confirmarReceitaCaixa,
 	confirmarSangria,
@@ -44,7 +45,9 @@ export async function loader({ request }: Route.LoaderArgs) {
 	const diasParam = Number(url.searchParams.get("dias"));
 	const dias = OPCOES_DIAS.includes(diasParam) ? diasParam : 15;
 	const hoje = obterHojeDataCivilUTC();
-	const de = dataCivilISO(somarDiasCivil(hoje, -(dias - 1)));
+	const desde = dataCivilISO(somarDiasCivil(hoje, -(dias - 1)));
+	// Nada antes do início do controle de caixa.
+	const de = desde < INICIO_FLUXO ? INICIO_FLUXO : desde;
 	return { dias, caixas: await getDiasCaixa(de, dataCivilISO(hoje)) };
 }
 

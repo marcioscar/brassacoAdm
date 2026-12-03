@@ -7,6 +7,8 @@ import {
 	somarDiasCivil,
 } from "~/lib/mes-ano";
 import type { StatusMaquinaStone } from "~/models/stone.server";
+import { INICIO_FLUXO } from "~/lib/fluxo";
+import { ehTransferenciaEntreLojas } from "~/utils/financeiro";
 
 /**
  * Fluxo de caixa PREVISTO: o que vai entrar e sair a partir de hoje.
@@ -377,8 +379,32 @@ export async function montarFluxoCaixa(
 		hoje: hojeISO,
 		ate: dataCivilISO(ate),
 		itens: todos.filter((i) => i.data >= hojeISO),
-		atrasados: [...stone.atrasados, ...todos.filter((i) => i.data < hojeISO)],
+		// Antes do início do controle de caixa não interessa (nem como atraso).
+		atrasados: [...stone.atrasados, ...todos.filter((i) => i.data < hojeISO)].filter(
+			(i) => i.data >= INICIO_FLUXO,
+		),
 	};
+}
+
+/**
+ * O que já entrou e saiu de `desde` até ontem: receitas lançadas e despesas
+ * pagas, sem as transferências entre lojas. Leva o saldo informado (de
+ * `desde`) até o saldo de hoje, de onde o fluxo previsto parte.
+ */
+export async function movimentoRealizado(desde: Date, hoje: Date) {
+	const [receitas, despesas] = await Promise.all([
+		db.receitas.findMany({
+			where: { data: { gte: desde, lt: hoje } },
+			select: { valor: true, conta: true },
+		}),
+		db.despesas.findMany({
+			where: { pago: true, data: { gte: desde, lt: hoje } },
+			select: { valor: true, conta: true },
+		}),
+	]);
+	const somar = (lista: { valor: number | null; conta: string | null }[]) =>
+		lista.filter((x) => !ehTransferenciaEntreLojas(x.conta)).reduce((s, x) => s + Number(x.valor || 0), 0);
+	return { recebido: somar(receitas), pago: somar(despesas) };
 }
 
 /** Lojas que têm máquina Stone configurada (as outras só têm cartão estimado). */

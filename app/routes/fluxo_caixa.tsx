@@ -4,7 +4,14 @@ import { ChevronDown, ChevronRight, Pencil, Plus, RefreshCw, Trash2 } from "luci
 import type { Route } from "./+types/fluxo_caixa";
 import { obterHojeDataCivilUTC, somarDiasCivil } from "~/lib/mes-ano";
 import { formatCurrencyBRL } from "~/lib/formatters";
-import { montarFluxoCaixa, type ItemFluxo, type OrigemFluxo } from "~/models/fluxo-caixa.server";
+import {
+	montarFluxoCaixa,
+	movimentoRealizado,
+	type ItemFluxo,
+	type OrigemFluxo,
+} from "~/models/fluxo-caixa.server";
+import { INICIO_FLUXO } from "~/lib/fluxo";
+import { parseDataCivilISO } from "~/lib/mes-ano";
 import { sincronizarStone, statusStone, type ResultadoSincronizacao } from "~/models/stone.server";
 import { getSaldos, salvarSaldos, type Saldo } from "~/models/saldos.server";
 import { Input } from "~/components/ui/input";
@@ -55,10 +62,17 @@ export async function loader({ request }: Route.LoaderArgs) {
 	const hoje = obterHojeDataCivilUTC();
 	const fluxo = await montarFluxoCaixa(hoje, somarDiasCivil(hoje, dias - 1), status);
 	const daLoja = (i: ItemFluxo) => loja === "todas" || i.loja === loja;
+	const saldos = await getSaldos();
+	// Saldo informado (ex.: 01/12) + o que entrou e saiu desde então = saldo de hoje.
+	const dataSaldo = saldos.map((s) => s.data).sort()[0];
+	const realizado = dataSaldo
+		? await movimentoRealizado(parseDataCivilISO(dataSaldo) ?? hoje, hoje)
+		: { recebido: 0, pago: 0 };
 	return {
 		dias,
 		loja,
-		saldos: await getSaldos(),
+		saldos,
+		realizado,
 		status,
 		sincronizacao,
 		fluxo: { ...fluxo, itens: fluxo.itens.filter(daLoja), atrasados: fluxo.atrasados.filter(daLoja) },
@@ -194,9 +208,10 @@ function Valor({ v, sinal = false }: { v: number; sinal?: boolean }) {
 }
 
 export default function FluxoCaixa({ loaderData }: Route.ComponentProps) {
-	const { dias, loja, status, fluxo, saldos } = loaderData;
+	const { dias, loja, status, fluxo, saldos, realizado } = loaderData;
 	// Os saldos não têm loja: só entram na visão de todas as lojas.
-	const saldoInicial = loja === "todas" ? saldos.reduce((s, x) => s + x.valor, 0) : 0;
+	const saldoHoje = saldos.reduce((s, x) => s + x.valor, 0) + realizado.recebido - realizado.pago;
+	const saldoInicial = loja === "todas" && saldos.length ? saldoHoje : 0;
 	const [searchParams, setSearchParams] = useSearchParams();
 	const [porSemana, setPorSemana] = useState(false);
 	const [abertos, setAbertos] = useState<Set<string>>(new Set());
@@ -321,7 +336,7 @@ export default function FluxoCaixa({ loaderData }: Route.ComponentProps) {
 				) : null}
 			</div>
 
-			<QuadroSaldos saldos={saldos} hoje={fluxo.hoje} filtroLoja={loja !== "todas"} />
+			<QuadroSaldos saldos={saldos} realizado={realizado} hoje={fluxo.hoje} filtroLoja={loja !== "todas"} />
 
 			<div className='grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4'>
 				<Card>
@@ -506,18 +521,29 @@ function parseValorBR(texto: string) {
 	return Number(normalizado);
 }
 
-function QuadroSaldos({ saldos, hoje, filtroLoja }: { saldos: Saldo[]; hoje: string; filtroLoja: boolean }) {
+function QuadroSaldos({
+	saldos,
+	realizado,
+	hoje,
+	filtroLoja,
+}: {
+	saldos: Saldo[];
+	realizado: { recebido: number; pago: number };
+	hoje: string;
+	filtroLoja: boolean;
+}) {
 	const fetcher = useFetcher<typeof action>();
 	const [editando, setEditando] = useState(false);
 	const [linhas, setLinhas] = useState<{ conta: string; valor: string; data: string }[]>([]);
 	const total = saldos.reduce((s, x) => s + x.valor, 0);
-	const antigos = saldos.filter((s) => s.data < hoje);
+	const datas = [...new Set(saldos.map((s) => s.data))].sort();
+	const saldoHoje = total + realizado.recebido - realizado.pago;
 
 	function abrir() {
 		setLinhas(
 			saldos.length
 				? saldos.map((s) => ({ conta: s.conta, valor: s.valor.toFixed(2).replace(".", ","), data: hoje }))
-				: [{ conta: "", valor: "", data: hoje }],
+				: [{ conta: "", valor: "", data: INICIO_FLUXO }],
 		);
 		setEditando(true);
 	}
@@ -542,11 +568,18 @@ function QuadroSaldos({ saldos, hoje, filtroLoja }: { saldos: Saldo[]; hoje: str
 						<span className='text-muted-foreground'>
 							{saldos.map((s) => `${s.conta} ${formatCurrencyBRL(s.valor)}`).join(" · ")}
 						</span>
-						<span className='font-mono tabular-nums'>= {formatCurrencyBRL(total)}</span>
-						{antigos.length ? (
+						<span className='font-mono tabular-nums'>
+							= {formatCurrencyBRL(total)} em {datas.map(diaCurto).join(", ")}
+						</span>
+						{datas[0] && datas[0] < hoje ? (
+							<span className='font-mono tabular-nums'>
+								+ recebido {formatCurrencyBRL(realizado.recebido)} − pago {formatCurrencyBRL(realizado.pago)} até
+								ontem = <strong>{formatCurrencyBRL(saldoHoje)} hoje</strong>
+							</span>
+						) : null}
+						{datas.length > 1 ? (
 							<span className='text-amber-600'>
-								informado em {[...new Set(antigos.map((s) => diaCurto(s.data)))].join(", ")} — atualize para o
-								fluxo partir de hoje
+								saldos com datas diferentes: o recebido/pago é contado a partir de {diaCurto(datas[0])}
 							</span>
 						) : null}
 						{filtroLoja ? <span className='text-muted-foreground'>(não entra no filtro por loja)</span> : null}
@@ -565,7 +598,11 @@ function QuadroSaldos({ saldos, hoje, filtroLoja }: { saldos: Saldo[]; hoje: str
 
 	return (
 		<div className='flex flex-col gap-2 rounded-md border p-3 text-sm'>
-			<span className='font-medium'>Saldos de hoje (bancos e dinheiro em caixa)</span>
+			<span className='font-medium'>Saldos (bancos e dinheiro em caixa)</span>
+			<span className='text-xs text-muted-foreground'>
+				Saldo no início do dia informado, antes dos movimentos dele. O que foi lançado em Receitas e pago em
+				Despesas a partir dessa data é somado até ontem.
+			</span>
 			{linhas.map((l, i) => (
 				<div key={i} className='flex flex-wrap items-center gap-2'>
 					<Input
@@ -600,7 +637,7 @@ function QuadroSaldos({ saldos, hoje, filtroLoja }: { saldos: Saldo[]; hoje: str
 				<Button
 					size='sm'
 					variant='outline'
-					onClick={() => setLinhas((ls) => [...ls, { conta: "", valor: "", data: hoje }])}>
+					onClick={() => setLinhas((ls) => [...ls, { conta: "", valor: "", data: ls[0]?.data ?? INICIO_FLUXO }])}>
 					<Plus className='size-4' /> Conta
 				</Button>
 				<Button size='sm' onClick={salvar} disabled={invalido || fetcher.state !== "idle"}>
