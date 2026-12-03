@@ -51,4 +51,5 @@ jobs:
             echo "::warning::PORTAINER_WEBHOOK_URL não configurado — pulando redeploy"
             exit 0
           fi
-          curl -X POST "$PORTAINER_WEBHOOK_URL"
+          # -f: falha (e marca o deploy como erro) se o Portainer responder 4xx/5xx
+          curl -fsS --retry 3 -X POST "$PORTAINER_WEBHOOK_URL"
