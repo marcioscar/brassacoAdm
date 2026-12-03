@@ -25,6 +25,9 @@ model despesas {
     /// "13-YYYY-MM" para o 13º. Marca o lançamento mantido em sincronia com o
     /// total pago na folha — ver `app/models/folha.server.ts`. Ausente nas manuais.
     origem_folha_mes String?
+    /// `_id` do movimento de sangria do PDV (`movimentos_caixa`) que originou
+    /// esta despesa, confirmada na tela Caixa. Ausente nas manuais.
+    origem_sangria String?
 }
 
 type FolhaSalarios {
@@ -75,6 +78,9 @@ model receitas {
     descricao     String?
     loja          String?
     data          DateTime? @default(now())
+    /// `LOJA|YYYY-MM-DD` do fechamento de caixa do PDV que originou esta
+    /// receita em dinheiro, confirmada na tela Caixa. Ausente nas manuais.
+    origem_caixa  String?
 }
 
 model compras {
@@ -112,3 +118,65 @@ model produtos_preco {
     quantidade  String?
 }
 
+
+/// Parcelas de cartão da Stone (coleção própria do Brassaço, não é do ERP).
+/// Uma por parcela de venda: `chave` é o AcquirerTransactionKey da Stone.
+/// Vem dos arquivos diários de conciliação — ver `app/models/stone.server.ts`.
+model stone_parcelas {
+    id          String    @id @default(auto()) @map("_id") @db.ObjectId
+    stoneCode   String
+    /// Loja onde a máquina fica (não o CNPJ dono do StoneCode) — ver `app/lib/stone.ts`.
+    loja        String
+    chave       String
+    parcela     Int
+    parcelas    Int?
+    /// "debito", "credito" ou "pre-pago"; ausente quando só veio o pagamento.
+    tipo        String?
+    capturaEm   DateTime?
+    bruto       Float
+    liquido     Float
+    /// Data civil prevista do pagamento (UTC meia-noite).
+    previstaEm  DateTime
+    /// Data civil em que a Stone pagou; null enquanto não pagou.
+    pagaEm      DateTime?
+    pagamentoId String?
+    cancelada   Boolean   @default(false)
+
+    @@index([stoneCode, chave])
+    @@index([previstaEm])
+}
+
+/// Arquivos diários de conciliação já baixados da Stone, um por máquina e dia.
+model stone_arquivos {
+    id         String   @id @default(auto()) @map("_id") @db.ObjectId
+    stoneCode  String
+    loja       String
+    /// Dia de referência do arquivo, `YYYY-MM-DD`.
+    data       String
+    baixadoEm  DateTime
+    capturas   Int
+    pagamentos Int
+    /// Depósitos da Stone no banco naquele dia: [{ id, valor, banco, agencia, conta }].
+    depositos  Json?
+
+    @@index([stoneCode, data])
+}
+
+/// Sangrias do PDV que o usuário marcou para NÃO virar despesa (tela Caixa).
+model sangrias_ignoradas {
+    id          String   @id @default(auto()) @map("_id") @db.ObjectId
+    movimentoId String
+    ignoradaEm  DateTime
+}
+
+/// Saldo informado de cada conta (bancos e dinheiro em caixa): ponto de
+/// partida do fluxo de caixa. Não é o antigo "contas corrente": nada é
+/// lançado automaticamente aqui, só o valor que o usuário digita.
+model saldos {
+    id           String   @id @default(auto()) @map("_id") @db.ObjectId
+    conta        String
+    valor        Float
+    /// Dia civil a que o saldo se refere (UTC meia-noite).
+    data         DateTime
+    atualizadoEm DateTime
+}

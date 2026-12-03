@@ -1,4 +1,5 @@
 import type { Route } from "./+types/despesas";
+import { CONTAS_DESPESA } from "~/lib/despesas";
 import { DataTable } from "~/components/desp-table";
 import { getColumns } from "~/components/columns-desp";
 import { DespesaSelectionActions } from "~/components/despesa-selection-actions";
@@ -54,14 +55,7 @@ export function meta({}: Route.MetaArgs) {
 	return [{ title: "Despesas" }, { name: "description", content: "Despesas" }];
 }
 
-const CONTAS = [
-	"Revenda",
-	"Servicos",
-	"Impostos",
-	"Pessoal",
-	"Transporte",
-	"Moacir",
-] as const;
+const CONTAS = CONTAS_DESPESA;
 
 const TIPOS = ["fixo", "variavel"] as const;
 const LOJAS = ["QI", "QNE", "NRT", "SDS"] as const;

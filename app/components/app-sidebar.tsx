@@ -10,6 +10,8 @@ import {
 	ShoppingBag,
 	Calculator,
 	Users,
+	ChartNoAxesCombined,
+	Wallet,
 } from "lucide-react";
 import {
 	Sidebar,
@@ -162,6 +164,22 @@ export function AppSidebar() {
 									<Link to='/contas_a_pagar'>
 										<HandCoins color='orange' />
 										<span>Contas a Pagar</span>
+									</Link>
+								</SidebarMenuButton>
+							</SidebarMenuItem>
+							<SidebarMenuItem>
+								<SidebarMenuButton asChild>
+									<Link to='/fluxo_caixa'>
+										<ChartNoAxesCombined color='green' />
+										<span>Fluxo de caixa</span>
+									</Link>
+								</SidebarMenuButton>
+							</SidebarMenuItem>
+							<SidebarMenuItem>
+								<SidebarMenuButton asChild>
+									<Link to='/caixa'>
+										<Wallet color='green' />
+										<span>Caixa</span>
 									</Link>
 								</SidebarMenuButton>
 							</SidebarMenuItem>

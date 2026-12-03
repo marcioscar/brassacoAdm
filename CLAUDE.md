@@ -67,6 +67,18 @@ All logic is in `app/utils/financeiro.ts → calcularSaudeFinanceira`. Mercadori
 - **Estoque**: the `estoque` record dated day 1 of a month (`local: "todas"`) is that month's **opening** stock; the closing stock is the next month's day-1 record. While it doesn't exist, lucro real is `null` ("aguardando").
 - **Ponto de equilíbrio** = Fixas / margem %, using the **CMV** margin; falls back to the cash margin only when CMV is unavailable (`baseEquilibrio`). `status` follows the same rule (lucro real, else lucro líquido).
 
+### Fluxo de caixa and Stone
+
+`/fluxo_caixa` (`app/models/fluxo-caixa.server.ts`) is a **read-only forecast** from today on: Stone card receivables, card sales the Stone hasn't reported yet (estimated from the PDV `vendas`), Inter `cobrancas` / `boletos_externos` a receber, unpaid `despesas` and unpaid `folha` entries. It never writes `receitas`. ERP collections are read with `db.$runCommandRaw` aggregates — always pass `cursor: { batchSize }`, or Mongo returns only the first 101 documents.
+
+Stone (`app/models/stone.server.ts`, config in `app/lib/stone.ts`): the Conciliation API publishes one file per machine (StoneCode) per day, from 05:00 of the next day. Files are downloaded in order, without gaps, into our own collections `stone_parcelas` (one per installment) and `stone_arquivos` (one per machine-day); the page auto-downloads when ≤ 9 files are pending. Keys are env vars `STONE_KEY_QI`, `STONE_KEY_QNE`, `STONE_KEY_NRT`, one per **CNPJ**: each opens only its own CNPJ's StoneCodes. The QI and NRT machines are registered under each other's CNPJ (on purpose), so each machine maps a key to the store where it physically is. SDS has no key yet: its cards are always estimated. Do not run `prisma db push` against the shared database.
+
+Saldos (`saldos` collection, `app/models/saldos.server.ts`) are typed by the user per account (banks and cash on hand) and are the starting point of the fluxo's acumulado (only in the all-stores view). They are not the removed contas corrente feature: nothing posts to them automatically.
+
+### Caixa (PDV cash)
+
+`/caixa` (`app/models/caixa.server.ts`) lists the PDV's `fechamentos_caixa` and the sangrias in `movimentos_caixa` (both ERP-owned, read only). Nothing is posted without the user confirming: confirming a day creates a `receitas` `dinheiro` entry with `vendasDinheiro`, marked `origem_caixa = "LOJA|YYYY-MM-DD"`; confirming a sangria creates a paid `despesas` entry marked `origem_sangria = <movimento _id>`; ignored sangrias go to `sangrias_ignoradas`. The markers make re-confirming idempotent. Values are always re-read from the PDV on the server, never taken from the form. Cash is not deposited in a bank.
+
 ### File uploads
 
 PocketBase handles file storage for expense receipts (`comprovante`) and boletos. Upload logic is in `app/models/pocketbase.server.ts`. The URL is stored as a string on the `despesas` record.

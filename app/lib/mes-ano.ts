@@ -104,3 +104,35 @@ export function formatarDiaVencimento(iso: string) {
 	const dia = DIAS_SEMANA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
 	return `${dia} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
 }
+
+/** Data civil (UTC meia-noite) → `YYYY-MM-DD`. */
+export function dataCivilISO(data: Date): string {
+	return data.toISOString().slice(0, 10);
+}
+
+/** `YYYY-MM-DD` → data civil em UTC meia-noite (null se inválida). */
+export function parseDataCivilISO(valor: string | null | undefined): Date | null {
+	if (!valor || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return null;
+	const d = new Date(`${valor}T00:00:00.000Z`);
+	return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Soma dias a uma data civil (UTC meia-noite), sem mexer no fuso. */
+export function somarDiasCivil(data: Date, dias: number): Date {
+	const d = new Date(data);
+	d.setUTCDate(d.getUTCDate() + dias);
+	return d;
+}
+
+/** Dia civil no Brasil de um instante qualquer (ex.: `criadaEm` de uma venda), em UTC meia-noite. */
+export function dataCivilBrasil(instante: Date): Date {
+	const s = instante.toLocaleDateString("en-CA", { timeZone: TZ_BR });
+	return new Date(`${s}T00:00:00.000Z`);
+}
+
+/** Hora atual (0–23) em São Paulo. */
+export function obterHoraBrasil(): number {
+	return Number(
+		new Intl.DateTimeFormat("en-GB", { timeZone: TZ_BR, hour: "2-digit", hour12: false }).format(new Date()),
+	);
+}
