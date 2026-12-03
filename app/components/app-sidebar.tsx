@@ -12,6 +12,7 @@ import {
 	Users,
 	ChartNoAxesCombined,
 	Wallet,
+	ListChecks,
 } from "lucide-react";
 import {
 	Sidebar,
@@ -180,6 +181,14 @@ export function AppSidebar() {
 									<Link to='/caixa'>
 										<Wallet color='green' />
 										<span>Caixa</span>
+									</Link>
+								</SidebarMenuButton>
+							</SidebarMenuItem>
+							<SidebarMenuItem>
+								<SidebarMenuButton asChild>
+									<Link to='/conciliacao'>
+										<ListChecks color='green' />
+										<span>Conciliação</span>
 									</Link>
 								</SidebarMenuButton>
 							</SidebarMenuItem>

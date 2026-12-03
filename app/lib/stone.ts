@@ -16,14 +16,16 @@ export type MaquinaStone = {
 	loja: string;
 	/** Variável de ambiente com a chave da API do CNPJ dono do StoneCode. */
 	chaveEnv: string;
+	/** Empresa dona do StoneCode (e da conta onde a Stone deposita). */
+	titular: string;
 	apelido: string;
 };
 
 export const MAQUINAS_STONE: MaquinaStone[] = [
-	{ stoneCode: "136583098", loja: "QI", chaveEnv: "STONE_KEY_NRT", apelido: "QI (CNPJ Plastibra)" },
-	{ stoneCode: "218459576", loja: "QNE", chaveEnv: "STONE_KEY_QNE", apelido: "FILIAL" },
-	{ stoneCode: "745133364", loja: "NRT", chaveEnv: "STONE_KEY_QI", apelido: "BEL (CNPJ Brassaço matriz)" },
-	{ stoneCode: "346879526", loja: "SDS", chaveEnv: "STONE_KEY_SDS", apelido: "SDS (CNPJ Sacobras)" },
+	{ stoneCode: "136583098", loja: "QI", chaveEnv: "STONE_KEY_NRT", titular: "Plastibra", apelido: "QI (CNPJ Plastibra)" },
+	{ stoneCode: "218459576", loja: "QNE", chaveEnv: "STONE_KEY_QNE", titular: "Brassaço filial", apelido: "FILIAL" },
+	{ stoneCode: "745133364", loja: "NRT", chaveEnv: "STONE_KEY_QI", titular: "Brassaço", apelido: "BEL (CNPJ Brassaço matriz)" },
+	{ stoneCode: "346879526", loja: "SDS", chaveEnv: "STONE_KEY_SDS", titular: "Sacobras", apelido: "SDS (CNPJ Sacobras)" },
 ];
 
 /** `accountType` do arquivo da Stone → tipo de cartão (conferido com os prazos: 1 cai em D+1, 2 em D+30). */

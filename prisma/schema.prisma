@@ -81,6 +81,12 @@ model receitas {
     /// `LOJA|YYYY-MM-DD` do fechamento de caixa do PDV que originou esta
     /// receita em dinheiro, confirmada na tela Caixa. Ausente nas manuais.
     origem_caixa  String?
+    /// `STONECODE|YYYY-MM-DD` dos depósitos da Stone que originaram esta receita
+    /// de cartão, confirmada na tela Conciliação. Ausente nas manuais.
+    origem_stone  String?
+    /// `CONTA|YYYY-MM-DD` do extrato do Inter que originou esta receita de pix,
+    /// confirmada na tela Conciliação. Ausente nas manuais.
+    origem_inter  String?
 }
 
 model compras {
@@ -179,4 +185,20 @@ model saldos {
     /// Dia civil a que o saldo se refere (UTC meia-noite).
     data         DateTime
     atualizadoEm DateTime
+}
+
+/// Créditos do extrato do Inter que o usuário desmarcou na conciliação (não são venda:
+/// empréstimo, aporte, transferência entre contas…). Não entram na receita de pix do dia.
+model inter_excluidos {
+    id          String   @id @default(auto()) @map("_id") @db.ObjectId
+    /// MATRIZ, NRT ou SDS.
+    conta       String
+    /// Dia do crédito, `YYYY-MM-DD`.
+    dia         String
+    idTransacao String
+    valor       Float
+    descricao   String?
+    excluidoEm  DateTime
+
+    @@index([conta, dia])
 }

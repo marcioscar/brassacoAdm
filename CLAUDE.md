@@ -79,6 +79,12 @@ Saldos (`saldos` collection, `app/models/saldos.server.ts`) are typed by the use
 
 `/caixa` (`app/models/caixa.server.ts`) lists the PDV's `fechamentos_caixa` and the sangrias in `movimentos_caixa` (both ERP-owned, read only). Nothing is posted without the user confirming: confirming a day creates a `receitas` `dinheiro` entry with `vendasDinheiro`, marked `origem_caixa = "LOJA|YYYY-MM-DD"`; confirming a sangria creates a paid `despesas` entry marked `origem_sangria = <movimento _id>`; ignored sangrias go to `sangrias_ignoradas`. The markers make re-confirming idempotent. Values are always re-read from the PDV on the server, never taken from the form. Cash is not deposited in a bank.
 
+### Conciliação
+
+`/conciliacao` (`app/models/conciliacao.server.ts`) turns each Stone deposit day (`stone_arquivos.depositos`) into a `receitas` `cartao` entry, only when the user confirms, marked `origem_stone = "STONECODE|YYYY-MM-DD"` (idempotent; the value is re-read from the stored file). Card receitas are booked to the **store where the machine is** (`MAQUINAS_STONE.loja`), from 2026-12-01 on. Before that the user typed cards by bank account (CNPJ), so a day with hand-typed `cartao` receitas is shown as "já digitada" and compared by the day total.
+
+Pix/boletos come from the **Inter statement** (`app/models/inter.server.ts`, scope `extrato.read` only, the same three integrations the PDV uses: env vars `INTER_BASE_URL` and `INTER_{MATRIZ,NRT,SDS}_{CLIENT_ID,CLIENT_SECRET,CERT,KEY}`, PEM in base64). The receita `pix` of a day is all credits of that account (pix + boleto), minus the ones the user unchecks as not-sales (`inter_excluidos`); credits paid by a group CNPJ (`contas_inter`) come unchecked. Matriz is booked as QI. Marker `origem_inter = "CONTA|YYYY-MM-DD"`; the value is recomputed from the statement on the server. Only days before today (today's statement is incomplete). PDV pix alone is not enough: it covers only part of what lands in the Inter accounts.
+
 ### File uploads
 
 PocketBase handles file storage for expense receipts (`comprovante`) and boletos. Upload logic is in `app/models/pocketbase.server.ts`. The URL is stored as a string on the `despesas` record.
