@@ -3,7 +3,7 @@ import { useFetcher, useRevalidator, useSearchParams } from "react-router";
 import { ChevronDown, ChevronRight, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { Route } from "./+types/fluxo_caixa";
 import { obterHojeDataCivilUTC, somarDiasCivil } from "~/lib/mes-ano";
-import { formatCurrencyBRL } from "~/lib/formatters";
+import { formatCurrencyBRL, parseValorBR } from "~/lib/formatters";
 import {
 	montarFluxoCaixa,
 	movimentoRealizado,
@@ -511,14 +511,6 @@ function ListaItens({ itens, mostrarData }: { itens: ItemFluxo[]; mostrarData?: 
 			))}
 		</ul>
 	);
-}
-
-/** Aceita "1.234,56", "1234,56" ou "1234.56". */
-function parseValorBR(texto: string) {
-	const t = texto.trim().replace(/[R$\s]/g, "");
-	if (!t) return Number.NaN;
-	const normalizado = t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t;
-	return Number(normalizado);
 }
 
 function QuadroSaldos({

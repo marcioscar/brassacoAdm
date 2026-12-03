@@ -81,6 +81,9 @@ model receitas {
     /// `LOJA|YYYY-MM-DD` do fechamento de caixa do PDV que originou esta
     /// receita em dinheiro, confirmada na tela Caixa. Ausente nas manuais.
     origem_caixa  String?
+    /// true quando o valor da receita do caixa foi ajustado à mão (fechamento
+    /// errado no PDV): "Atualizar pelo PDV" não sobrescreve sem o usuário pedir.
+    caixa_ajustado Boolean?
     /// `STONECODE|YYYY-MM-DD` dos depósitos da Stone que originaram esta receita
     /// de cartão, confirmada na tela Conciliação. Ausente nas manuais.
     origem_stone  String?

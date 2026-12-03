@@ -1,12 +1,13 @@
 import { Fragment, useState } from "react";
 import { useFetcher, useSearchParams } from "react-router";
-import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, TriangleAlert } from "lucide-react";
 import type { Route } from "./+types/caixa";
 import { dataCivilISO, obterHojeDataCivilUTC, somarDiasCivil } from "~/lib/mes-ano";
-import { formatCurrencyBRL } from "~/lib/formatters";
+import { formatCurrencyBRL, parseValorBR } from "~/lib/formatters";
 import { CONTAS_DESPESA } from "~/lib/despesas";
 import { INICIO_FLUXO } from "~/lib/fluxo";
 import {
+	ajustarReceitaCaixa,
 	confirmarReceitaCaixa,
 	confirmarSangria,
 	getDiasCaixa,
@@ -17,6 +18,7 @@ import {
 } from "~/models/caixa.server";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
+import { Input } from "~/components/ui/input";
 import {
 	Select,
 	SelectContent,
@@ -62,6 +64,10 @@ export async function action({ request }: Route.ActionArgs) {
 	try {
 		if (intent === "receita") {
 			await confirmarReceitaCaixa(texto(formData, "loja"), texto(formData, "dia"));
+		} else if (intent === "ajustar") {
+			const valor = parseValorBR(texto(formData, "valor"));
+			if (!Number.isFinite(valor) || valor < 0) return { erro: "Valor inválido." };
+			await ajustarReceitaCaixa(texto(formData, "loja"), texto(formData, "dia"), valor);
 		} else if (intent === "receitas") {
 			const lista = JSON.parse(texto(formData, "caixas") || "[]") as { loja: string; dia: string }[];
 			for (const c of lista) await confirmarReceitaCaixa(c.loja, c.dia);
@@ -249,20 +255,82 @@ export default function Caixa({ loaderData }: Route.ComponentProps) {
 
 function StatusReceita({ caixa }: { caixa: DiaCaixa }) {
 	const fetcher = useFetcher<typeof action>();
-	if (caixa.receita === "lancada") {
-		const difere = caixa.valorLancado != null && Math.abs(caixa.valorLancado - caixa.vendasDinheiro) >= 0.01;
-		return difere ? (
-			<fetcher.Form method='post' className='flex items-center gap-2'>
-				<input type='hidden' name='intent' value='receita' />
-				<input type='hidden' name='loja' value={caixa.loja} />
-				<input type='hidden' name='dia' value={caixa.dia} />
-				<Badge variant='outline'>lançada {formatCurrencyBRL(caixa.valorLancado ?? 0)}</Badge>
-				<Button size='sm' variant='outline' type='submit' disabled={fetcher.state !== "idle"}>
-					Atualizar
+	const [editando, setEditando] = useState(false);
+	const ocupado = fetcher.state !== "idle";
+	const atual = caixa.valorLancado ?? caixa.vendasDinheiro;
+	const [valor, setValor] = useState(() => atual.toFixed(2).replace(".", ","));
+
+	const campos = (
+		<>
+			<input type='hidden' name='loja' value={caixa.loja} />
+			<input type='hidden' name='dia' value={caixa.dia} />
+		</>
+	);
+	const erro = fetcher.data?.erro ? <span className='text-xs text-red-600'>{fetcher.data.erro}</span> : null;
+
+	if (editando) {
+		return (
+			<fetcher.Form
+				method='post'
+				className='flex items-center gap-2'
+				onSubmit={() => setEditando(false)}>
+				{campos}
+				<input type='hidden' name='intent' value='ajustar' />
+				<Input
+					name='valor'
+					value={valor}
+					onChange={(e) => setValor(e.target.value)}
+					inputMode='decimal'
+					autoFocus
+					className='h-8 w-28 text-right font-mono'
+				/>
+				<Button size='sm' type='submit' disabled={ocupado}>
+					Salvar
+				</Button>
+				<Button size='sm' variant='ghost' type='button' onClick={() => setEditando(false)}>
+					Cancelar
 				</Button>
 			</fetcher.Form>
-		) : (
-			<Badge variant='secondary'>lançada</Badge>
+		);
+	}
+
+	const botaoAjustar = (
+		<Button
+			size='sm'
+			variant='ghost'
+			type='button'
+			title='Ajustar o valor (caixa fechado errado no PDV)'
+			onClick={() => {
+				setValor(atual.toFixed(2).replace(".", ","));
+				setEditando(true);
+			}}>
+			<Pencil className='size-4' />
+		</Button>
+	);
+
+	if (caixa.receita === "lancada") {
+		const difere = caixa.valorLancado != null && Math.abs(caixa.valorLancado - caixa.vendasDinheiro) >= 0.01;
+		return (
+			<fetcher.Form method='post' className='flex flex-wrap items-center gap-2'>
+				{campos}
+				<input type='hidden' name='intent' value='receita' />
+				{caixa.ajustada ? (
+					<Badge variant='outline' title={`PDV: ${formatCurrencyBRL(caixa.vendasDinheiro)}`}>
+						ajustada {formatCurrencyBRL(caixa.valorLancado ?? 0)}
+					</Badge>
+				) : difere ? (
+					<Badge variant='outline'>lançada {formatCurrencyBRL(caixa.valorLancado ?? 0)}</Badge>
+				) : (
+					<Badge variant='secondary'>lançada</Badge>
+				)}
+				{difere ? (
+					<Button size='sm' variant='outline' type='submit' disabled={ocupado}>
+						{caixa.ajustada ? "Voltar ao PDV" : "Atualizar"}
+					</Button>
+				) : null}
+				{botaoAjustar}
+				{erro}
+			</fetcher.Form>
 		);
 	}
 	if (caixa.receita === "manual") {
@@ -276,16 +344,19 @@ function StatusReceita({ caixa }: { caixa: DiaCaixa }) {
 			</span>
 		);
 	}
-	if (caixa.vendasDinheiro <= 0) return <span className='text-muted-foreground'>sem dinheiro</span>;
 	return (
-		<fetcher.Form method='post'>
+		<fetcher.Form method='post' className='flex items-center gap-2'>
+			{campos}
 			<input type='hidden' name='intent' value='receita' />
-			<input type='hidden' name='loja' value={caixa.loja} />
-			<input type='hidden' name='dia' value={caixa.dia} />
-			<Button size='sm' type='submit' disabled={fetcher.state !== "idle"}>
-				Confirmar receita
-			</Button>
-			{fetcher.data?.erro ? <span className='ml-2 text-xs text-red-600'>{fetcher.data.erro}</span> : null}
+			{caixa.vendasDinheiro > 0 ? (
+				<Button size='sm' type='submit' disabled={ocupado}>
+					Confirmar receita
+				</Button>
+			) : (
+				<span className='text-muted-foreground'>sem dinheiro</span>
+			)}
+			{botaoAjustar}
+			{erro}
 		</fetcher.Form>
 	);
 }

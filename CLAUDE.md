@@ -77,7 +77,7 @@ Saldos (`saldos` collection, `app/models/saldos.server.ts`) are typed by the use
 
 ### Caixa (PDV cash)
 
-`/caixa` (`app/models/caixa.server.ts`) lists the PDV's `fechamentos_caixa` and the sangrias in `movimentos_caixa` (both ERP-owned, read only). Nothing is posted without the user confirming: confirming a day creates a `receitas` `dinheiro` entry with `vendasDinheiro`, marked `origem_caixa = "LOJA|YYYY-MM-DD"`; confirming a sangria creates a paid `despesas` entry marked `origem_sangria = <movimento _id>`; ignored sangrias go to `sangrias_ignoradas`. The markers make re-confirming idempotent. Values are always re-read from the PDV on the server, never taken from the form. Cash is not deposited in a bank.
+`/caixa` (`app/models/caixa.server.ts`) lists the PDV's `fechamentos_caixa` and the sangrias in `movimentos_caixa` (both ERP-owned, read only). Nothing is posted without the user confirming: confirming a day creates a `receitas` `dinheiro` entry with `vendasDinheiro`, marked `origem_caixa = "LOJA|YYYY-MM-DD"`; confirming a sangria creates a paid `despesas` entry marked `origem_sangria = <movimento _id>`; ignored sangrias go to `sangrias_ignoradas`. The markers make re-confirming idempotent. Values are always re-read from the PDV on the server, never taken from the form. Exception: when a store closed the caixa wrong, the user can type the dinheiro value (`ajustarReceitaCaixa`); the receita is then marked `caixa_ajustado: true`, and only an explicit "Voltar ao PDV" resets it to `vendasDinheiro`. Cash is not deposited in a bank.
 
 ### Conciliação
 

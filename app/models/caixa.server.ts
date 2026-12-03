@@ -82,6 +82,8 @@ export type DiaCaixa = {
 	/** lancada = confirmada aqui; manual = já existe receita em dinheiro digitada. */
 	receita: "pendente" | "lancada" | "manual";
 	valorLancado: number | null;
+	/** Valor lançado foi ajustado à mão, diferente do PDV de propósito. */
+	ajustada: boolean;
 	sangrias: SangriaCaixa[];
 };
 
@@ -97,7 +99,7 @@ export async function getDiasCaixa(de: string, ate: string): Promise<DiaCaixa[]>
 	const [receitas, despesas] = await Promise.all([
 		db.receitas.findMany({
 			where: { conta: "dinheiro", data: { gte: inicio, lt: fim } },
-			select: { valor: true, loja: true, data: true, origem_caixa: true },
+			select: { valor: true, loja: true, data: true, origem_caixa: true, caixa_ajustado: true },
 		}),
 		db.despesas.findMany({
 			where: { data: { gte: inicio, lt: fim } },
@@ -105,13 +107,14 @@ export async function getDiasCaixa(de: string, ate: string): Promise<DiaCaixa[]>
 		}),
 	]);
 
-	const receitaPorCaixa = new Map<string, { valor: number; origem: boolean }>();
+	const receitaPorCaixa = new Map<string, { valor: number; origem: boolean; ajustada: boolean }>();
 	for (const r of receitas) {
 		if (!r.data || !r.loja) continue;
 		const k = chaveCaixa(r.loja, r.data.toISOString().slice(0, 10));
-		const atual = receitaPorCaixa.get(k) ?? { valor: 0, origem: false };
+		const atual = receitaPorCaixa.get(k) ?? { valor: 0, origem: false, ajustada: false };
 		atual.valor += Number(r.valor || 0);
 		atual.origem ||= Boolean(r.origem_caixa);
+		atual.ajustada ||= Boolean(r.origem_caixa && r.caixa_ajustado);
 		receitaPorCaixa.set(k, atual);
 	}
 	const sangriasLancadas = new Set(despesas.map((d) => d.origem_sangria).filter(Boolean));
@@ -156,29 +159,52 @@ export async function getDiasCaixa(de: string, ate: string): Promise<DiaCaixa[]>
 				diferenca: Number(f.diferenca || 0),
 				receita: !lancado ? "pendente" : lancado.origem ? "lancada" : "manual",
 				valorLancado: lancado?.valor ?? null,
+				ajustada: lancado?.ajustada ?? false,
 				sangrias: sangriasPorCaixa.get(k) ?? [],
 			};
 		})
 		.sort((a, b) => b.dia.localeCompare(a.dia) || a.loja.localeCompare(b.loja));
 }
 
-/** Lança (ou atualiza) a receita em dinheiro do fechamento. Lê o valor do PDV, não da tela. */
+/** Lança (ou atualiza) a receita em dinheiro do fechamento com o valor do PDV (desfaz um ajuste). */
 export async function confirmarReceitaCaixa(loja: string, dia: string) {
-	const [fechamento] = await buscar<FechamentoBruto>(
-		"fechamentos_caixa",
-		{ loja, dia },
-		{ fechadoEm: -1 },
-	);
+	const fechamento = await ultimoFechamento(loja, dia);
+	await gravarReceitaCaixa(loja, dia, Number(fechamento.vendasDinheiro || 0), false);
+}
+
+/**
+ * Lança (ou corrige) a receita em dinheiro com um valor digitado, para quando a
+ * loja fechou o caixa errado no PDV. Fica marcada como ajustada.
+ */
+export async function ajustarReceitaCaixa(loja: string, dia: string, valor: number) {
+	if (!Number.isFinite(valor) || valor < 0) throw new Error("Valor inválido.");
+	await ultimoFechamento(loja, dia);
+	await gravarReceitaCaixa(loja, dia, Math.round(valor * 100) / 100, true);
+}
+
+async function ultimoFechamento(loja: string, dia: string) {
+	const [fechamento] = await buscar<FechamentoBruto>("fechamentos_caixa", { loja, dia }, { fechadoEm: -1 });
 	if (!fechamento) throw new Error(`Caixa ${loja} de ${dia} não está fechado no PDV.`);
-	const valor = Number(fechamento.vendasDinheiro || 0);
+	return fechamento;
+}
+
+async function gravarReceitaCaixa(loja: string, dia: string, valor: number, ajustada: boolean) {
 	const origem = chaveCaixa(loja, dia);
 	const existente = await db.receitas.findFirst({ where: { origem_caixa: origem } });
 	if (existente) {
-		await db.receitas.update({ where: { id: existente.id }, data: { valor } });
+		await db.receitas.update({ where: { id: existente.id }, data: { valor, caixa_ajustado: ajustada } });
 		return;
 	}
 	await db.receitas.create({
-		data: { conta: "dinheiro", descricao: "dinheiro", valor, loja, data: dataDoDia(dia), origem_caixa: origem },
+		data: {
+			conta: "dinheiro",
+			descricao: "dinheiro",
+			valor,
+			loja,
+			data: dataDoDia(dia),
+			origem_caixa: origem,
+			caixa_ajustado: ajustada,
+		},
 	});
 }
 
