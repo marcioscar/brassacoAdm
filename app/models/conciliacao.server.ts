@@ -232,7 +232,8 @@ export async function getDiasPix(de: string, ate: string): Promise<ResultadoPix>
 				loja: c.loja,
 				titular: c.titular,
 				dia,
-				creditos: creditos.sort((a, b) => b.valor - a.valor),
+				// Como no extrato do Inter: do mais recente para o mais antigo.
+				creditos: creditos.sort((a, b) => b.inclusao.localeCompare(a.inclusao)),
 				valor: arredondar(creditos.filter((x) => !x.excluido).reduce((s, x) => s + x.valor, 0)),
 				status: lancado != null ? "lancada" : valorDigitado > 0 ? "manual" : "pendente",
 				valorLancado: lancado ?? null,

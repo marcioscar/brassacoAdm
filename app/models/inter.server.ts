@@ -19,6 +19,8 @@ export const CONTAS_INTER = [
 export type CreditoInter = {
 	id: string;
 	dia: string;
+	/** Data e hora em que entrou na conta, `YYYY-MM-DD hh:mm:ss` (horário de Brasília). */
+	inclusao: string;
 	tipo: string;
 	valor: number;
 	titulo: string;
@@ -136,6 +138,7 @@ export async function creditosInter(conta: string, de: string, ate: string): Pro
 			creditos.push({
 				id: t.idTransacao,
 				dia: (t.dataTransacao ?? t.dataInclusao ?? "").slice(0, 10),
+				inclusao: (t.dataInclusao ?? t.dataTransacao ?? "").slice(0, 19),
 				tipo: t.tipoTransacao ?? "",
 				valor: Number(t.valor ?? 0),
 				titulo: t.titulo ?? "",

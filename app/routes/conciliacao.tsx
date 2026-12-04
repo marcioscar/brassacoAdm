@@ -437,6 +437,9 @@ function LinhaPix({ dia: d, aberto, alternar }: { dia: DiaPix; aberto: boolean; 
 										disabled={d.status === "manual"}
 										onChange={() => marcar(c.id)}
 									/>
+									<span className='w-12 shrink-0 font-mono text-xs text-muted-foreground tabular-nums'>
+										{c.inclusao.slice(11, 16)}
+									</span>
 									<span className='w-28 shrink-0 text-right font-mono tabular-nums'>{formatCurrencyBRL(c.valor)}</span>
 									<Badge variant='outline'>{c.tipo === "BOLETO_COBRANCA" ? "boleto" : c.tipo.toLowerCase()}</Badge>
 									<span className={`min-w-0 flex-1 truncate ${fora.has(c.id) ? "text-muted-foreground line-through" : ""}`}>
