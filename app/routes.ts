@@ -15,6 +15,5 @@ export default [
    route("folha", "routes/folha.tsx"),
    route("receitas", "routes/receitas.tsx"),
    route("pedidos", "routes/pedidos.tsx"),
-   route("calculadora-preco", "routes/calculadora_preco.tsx"),
   ]),
 ] satisfies RouteConfig;

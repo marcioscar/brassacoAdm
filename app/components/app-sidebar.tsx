@@ -8,7 +8,6 @@ import {
 	Home,
 	ChartColumn,
 	ShoppingBag,
-	Calculator,
 	Users,
 	ChartNoAxesCombined,
 	Wallet,
@@ -205,14 +204,6 @@ export function AppSidebar() {
 									<Link to='/pedidos'>
 										<ShoppingBag color='purple' />
 										<span>Pedidos</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/calculadora-preco'>
-										<Calculator color='teal' />
-										<span>Calculadora de Preço</span>
 									</Link>
 								</SidebarMenuButton>
 							</SidebarMenuItem>

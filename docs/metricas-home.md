@@ -219,7 +219,7 @@ markup = faturamento / cmv
 coberturaEstoqueDias = ((estoqueInicial + estoqueFinal) / 2) / cmv * diasNoMes
 ```
 
-- **Margem bruta / markup**: se o preço cobre o custo da mercadoria, antes de qualquer despesa. Comparável ao markup da Calculadora de Preço.
+- **Margem bruta / markup**: se o preço cobre o custo da mercadoria, antes de qualquer despesa.
 - **Cobertura**: quantos dias de venda o estoque aguenta no ritmo do mês — quanto dinheiro está parado em mercadoria.
 
 ## 13b. Contas a pagar (card)
