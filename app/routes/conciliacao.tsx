@@ -102,6 +102,23 @@ function rotuloConta(m: DepositoMaquina) {
 	return `${banco} ${contas.join(", ")}`;
 }
 
+/** Total depositado no dia por conta bancária, para bater com o extrato de cada conta. */
+function totaisPorConta(maquinas: DepositoMaquina[]) {
+	const porConta = new Map<string, { rotulo: string; valor: number; lojas: Set<string>; titulares: Set<string> }>();
+	for (const m of maquinas) {
+		for (const dep of m.depositos) {
+			const banco = dep.banco === "237" ? "Bradesco" : `Banco ${dep.banco ?? "?"}`;
+			const rotulo = `${banco} ${dep.agencia ?? "?"} / ${dep.conta ?? "?"}`;
+			const atual = porConta.get(rotulo) ?? { rotulo, valor: 0, lojas: new Set(), titulares: new Set() };
+			atual.valor += dep.valor;
+			atual.lojas.add(m.loja);
+			atual.titulares.add(m.titular.replace(/ filial$/, ""));
+			porConta.set(rotulo, atual);
+		}
+	}
+	return [...porConta.values()].sort((a, b) => a.rotulo.localeCompare(b.rotulo));
+}
+
 export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 	const { dias, status, cartoes, pix } = loaderData;
 	const [searchParams, setSearchParams] = useSearchParams();
@@ -220,6 +237,25 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 											</TableCell>
 										</TableRow>
 									))}
+									<TableRow className='hover:bg-transparent'>
+										<TableCell />
+										<TableCell colSpan={4} className='bg-muted/20 py-1.5'>
+											<div className='flex flex-col gap-0.5 text-sm'>
+												{totaisPorConta(d.maquinas).map((c) => (
+													<div key={c.rotulo} className='flex flex-wrap items-baseline gap-x-2'>
+														<span className='text-muted-foreground'>Total na conta</span>
+														<span>
+															{c.rotulo} ({[...c.titulares].join(" / ")})
+														</span>
+														<span className='font-mono font-medium tabular-nums'>{formatCurrencyBRL(c.valor)}</span>
+														{c.lojas.size > 1 ? (
+															<span className='text-xs text-muted-foreground'>← {[...c.lojas].join(" + ")}</span>
+														) : null}
+													</div>
+												))}
+											</div>
+										</TableCell>
+									</TableRow>
 									{d.totalDigitado > 0 ? (
 										<TableRow className='hover:bg-transparent'>
 											<TableCell />
