@@ -169,6 +169,7 @@ export type ItemVendaPdv = {
 };
 
 export type CobrancaVendaPdv = {
+	id: string;
 	parcela: number;
 	parcelas: number;
 	situacao: string;
@@ -176,6 +177,8 @@ export type CobrancaVendaPdv = {
 	vencimento: string;
 	tipo?: string | null;
 	recebidoEm?: string | null;
+	/** Ainda dá para dar baixa (a régua do PDV). */
+	emAberto: boolean;
 };
 
 export type VendaPdv = {
@@ -241,7 +244,35 @@ export async function consultarVendasPdv(params: URLSearchParams) {
 }
 
 /** Marca o Pix antecipado da venda como achado no extrato (feito pelo PDV). */
-export async function conferirPixNoPdv(vendaId: string) {
-	const r = await chamar("POST", "", new URLSearchParams({ intencao: "conferirPix", vendaId }), "vendas");
+export async function conferirPixNoPdv(vendaId: string, usuario: string) {
+	const r = await chamar("POST", "", new URLSearchParams({ intencao: "conferirPix", vendaId, usuario }), "vendas");
 	return r as { ok: true } | { ok: false; erro: string };
+}
+
+/**
+ * O documento da venda vindo do PDV (PDF do boleto, cupom ou QR do Pix na
+ * entrega), para abrir aqui sem login no PDV. Devolve a resposta do PDV como veio.
+ */
+export async function documentoDoPdv(vendaId: string, documento: "boleto" | "cupom" | "pix", extra: URLSearchParams) {
+	const base = urlDoPdv();
+	const chave = process.env.PDV_API_KEY?.trim();
+	if (!base || !chave) return new Response("Falta configurar PDV_URL e PDV_API_KEY", { status: 503 });
+	const busca = new URLSearchParams(extra);
+	busca.set("documento", documento);
+	busca.set("vendaId", vendaId);
+	let r: Response;
+	try {
+		r = await fetch(`${base}/api/financeiro/vendas?${busca}`, {
+			headers: { authorization: `Bearer ${chave}` },
+			signal: AbortSignal.timeout(60_000),
+		});
+	} catch {
+		return new Response("O PDV não respondeu; tente de novo em instantes", { status: 502 });
+	}
+	const headers = new Headers({ "cache-control": "private, max-age=60" });
+	for (const h of ["content-type", "content-disposition"]) {
+		const v = r.headers.get(h);
+		if (v) headers.set(h, v);
+	}
+	return new Response(r.body, { status: r.status, headers });
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useMatches } from "react-router";
+import { Form, Link, useLocation, useMatches } from "react-router";
 import {
 	BanknoteArrowUp,
 	BanknoteArrowDown,
@@ -15,6 +15,7 @@ import {
 	WalletCards,
 	UserX,
 	Receipt,
+	LogOut,
 	type LucideIcon,
 } from "lucide-react";
 import {
@@ -22,6 +23,7 @@ import {
 	SidebarContent,
 	SidebarGroup,
 	SidebarGroupContent,
+	SidebarFooter,
 	SidebarGroupLabel,
 	SidebarHeader,
 	SidebarMenu,
@@ -107,7 +109,7 @@ function obterFiltroMesAno(matches: ReturnType<typeof useMatches>) {
 	};
 }
 
-export function AppSidebar() {
+export function AppSidebar({ usuario }: { usuario: { nome: string; email: string } }) {
 	const matches = useMatches();
 	const { pathname } = useLocation();
 	const mesAnoContext = useMesAnoContext();
@@ -229,6 +231,21 @@ export function AppSidebar() {
 					</SidebarGroup>
 				) : null}
 			</SidebarContent>
+			<SidebarFooter>
+				<SidebarMenu>
+					<SidebarMenuItem>
+						<Form method='post' action='/sair'>
+							<SidebarMenuButton type='submit' tooltip={`Sair (${usuario.nome})`} className='h-auto py-2'>
+								<LogOut className='text-muted-foreground' />
+								<span className='flex min-w-0 flex-col items-start leading-tight'>
+									<span className='truncate text-sm font-medium'>{usuario.nome}</span>
+									<span className='text-xs text-muted-foreground'>Sair</span>
+								</span>
+							</SidebarMenuButton>
+						</Form>
+					</SidebarMenuItem>
+				</SidebarMenu>
+			</SidebarFooter>
 			<SidebarRail />
 		</Sidebar>
 	);

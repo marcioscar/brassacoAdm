@@ -19,6 +19,7 @@ import {
 	type ConsultaRecebiveis,
 	type RecebivelPdv,
 } from "~/models/pdv.server";
+import { usuarioContexto } from "~/models/sessao.server";
 
 export function meta() {
 	return [{ title: "Contas a receber · BrasSaco Financeiro" }];
@@ -38,13 +39,13 @@ export async function loader({ request }: Route.LoaderArgs) {
 	}
 }
 
-export async function action({ request }: Route.ActionArgs) {
+export async function action({ request, context }: Route.ActionArgs) {
 	const form = await request.formData();
 	const intencao = String(form.get("intencao") ?? "");
 	if (intencao !== "baixar" && intencao !== "baixarPixNaChave") {
 		return data({ ok: false as const, erro: "Ação desconhecida" }, { status: 400 });
 	}
-	const campos: Record<string, string> = { intencao };
+	const campos: Record<string, string> = { intencao, usuario: context.get(usuarioContexto).nome };
 	for (const k of ["origem", "id", "forma", "valor"]) {
 		const v = form.get(k);
 		if (typeof v === "string") campos[k] = v;
@@ -455,9 +456,7 @@ function Linha({ conta, hoje, pdv }: { conta: RecebivelPdv; hoje: string; pdv: s
 						</>
 					) : pdv ? (
 						<a
-							href={`${pdv}/admin/vendas?numero=${conta.vendaNumero}&loja=${conta.loja}&de=${PRIMEIRO_DIA}&ate=${hoje}`}
-							target='_blank'
-							rel='noreferrer'
+							href={`/vendas?numero=${conta.vendaNumero}&loja=${conta.loja}&de=${PRIMEIRO_DIA}&ate=${hoje}`}
 							className='font-mono font-semibold tabular-nums underline-offset-4 hover:underline'>
 							#{conta.vendaNumero}
 						</a>
@@ -495,12 +494,11 @@ function Linha({ conta, hoje, pdv }: { conta: RecebivelPdv; hoje: string; pdv: s
 					{conta.pixNaChave && !aberto ? <span className='block text-xs text-muted-foreground'>pix na chave</span> : null}
 				</TableCell>
 				<TableCell>
-					{aberto && conta.origem === "pdv" && pdv && conta.vendaId ? (
+					{aberto && conta.origem === "pdv" && conta.vendaId ? (
 						<a
-							href={`${pdv}/vendas/${conta.vendaId}/boleto.pdf?parcela=${conta.parcela}`}
+							href={`/vendas/${conta.vendaId}/documento?tipo=boleto&parcela=${conta.parcela}`}
 							target='_blank'
 							rel='noreferrer'
-							title='Abre no PDV (precisa estar logado lá)'
 							className='inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline'>
 							<FileText className='size-3.5' /> abrir
 						</a>

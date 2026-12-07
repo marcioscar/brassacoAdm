@@ -1,4 +1,5 @@
-import { Outlet, useMatches } from "react-router";
+import { Outlet, useLoaderData, useMatches } from "react-router";
+import type { Route } from "./+types/_layout";
 import {
 	SidebarInset,
 	SidebarProvider,
@@ -8,12 +9,21 @@ import {
 import { AppSidebar, tituloDaTela } from "~/components/app-sidebar";
 import { MesAnoProvider } from "~/context/mes-ano-context";
 import { obterMesAnoAtual } from "~/lib/mes-ano";
+import { exigirLogin, usuarioContexto } from "~/models/sessao.server";
+
+/** Toda tela do financeiro exige um gerente do PDV logado. */
+export const middleware: Route.MiddlewareFunction[] = [exigirLogin];
+
+export function loader({ context }: Route.LoaderArgs) {
+	return { usuario: context.get(usuarioContexto) };
+}
 
 export default function Layout() {
+	const { usuario } = useLoaderData<typeof loader>();
 	return (
 		<MesAnoProvider initialMesAno={obterMesAnoAtual()}>
 			<SidebarProvider>
-				<AppSidebar />
+				<AppSidebar usuario={usuario} />
 				<SidebarInset className='min-w-0'>
 					<header className='sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur'>
 						<SidebarTrigger className='-ml-1' title='Recolher/expandir menu (⌘B)' />

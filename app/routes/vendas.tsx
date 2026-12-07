@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { data, useFetcher, useNavigation, useSearchParams } from "react-router";
-import { AlertCircle, Ban, FileText, Receipt, Search, ShoppingBag, TrendingUp, X } from "lucide-react";
+import { AlertCircle, Ban, Check, FileText, QrCode, Receipt, Search, ShoppingBag, TrendingUp, X } from "lucide-react";
 import type { Route } from "./+types/vendas";
 import { GradeKpis, Kpi, TituloPagina } from "~/components/pagina";
 import { Badge } from "~/components/ui/badge";
@@ -11,10 +11,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 import { formatCurrencyBRL } from "~/lib/formatters";
 import { cn } from "~/lib/utils";
+import { BaixaPeloPdv } from "~/components/baixa-pdv";
+import { usuarioContexto } from "~/models/sessao.server";
 import {
+	baixarNoPdv,
 	conferirPixNoPdv,
 	consultarVendasPdv,
-	urlDoPdv,
 	type CobrancaVendaPdv,
 	type ConsultaVendas,
 	type VendaPdv,
@@ -26,25 +28,38 @@ export function meta() {
 
 /**
  * Vendas da rede: a mesma tela de /admin/vendas do PDV, pela API do PDV (ver
- * `pdv.server.ts`). Só consulta e o "achei no extrato" do Pix antecipado — não
+ * `pdv.server.ts`). Consulta, documentos (boleto, cupom, QR), baixa de parcela e o
+ * "achei no extrato" do Pix antecipado — não
  * vende nem cancela nada.
  */
 export async function loader({ request }: Route.LoaderArgs) {
 	const params = new URL(request.url).searchParams;
 	try {
-		return { consulta: await consultarVendasPdv(params), erro: null, pdv: urlDoPdv() };
+		return { consulta: await consultarVendasPdv(params), erro: null };
 	} catch (e) {
-		return { consulta: null, erro: e instanceof Error ? e.message : "Falha ao consultar o PDV", pdv: urlDoPdv() };
+		return { consulta: null, erro: e instanceof Error ? e.message : "Falha ao consultar o PDV" };
 	}
 }
 
-export async function action({ request }: Route.ActionArgs) {
+export async function action({ request, context }: Route.ActionArgs) {
 	const form = await request.formData();
-	if (form.get("intencao") !== "conferirPix") {
-		return data({ ok: false as const, erro: "Ação desconhecida" }, { status: 400 });
-	}
+	const usuario = context.get(usuarioContexto).nome;
+	const intencao = form.get("intencao");
 	try {
-		const r = await conferirPixNoPdv(String(form.get("vendaId") ?? ""));
+		// A baixa de uma parcela em aberto: a mesma de Contas a receber, feita pelo PDV.
+		if (intencao === "baixar") {
+			const campos: Record<string, string> = { intencao: "baixar", usuario };
+			for (const k of ["origem", "id", "forma", "valor"]) {
+				const v = form.get(k);
+				if (typeof v === "string") campos[k] = v;
+			}
+			const r = await baixarNoPdv(campos);
+			return r.ok ? { ok: true as const, baixa: r.baixa, erro: null } : data({ ok: false as const, erro: r.erro }, { status: 400 });
+		}
+		if (intencao !== "conferirPix") {
+			return data({ ok: false as const, erro: "Ação desconhecida" }, { status: 400 });
+		}
+		const r = await conferirPixNoPdv(String(form.get("vendaId") ?? ""), usuario);
 		return r.ok ? { ok: true as const, erro: null } : data({ ok: false as const, erro: r.erro }, { status: 400 });
 	} catch (e) {
 		return data({ ok: false as const, erro: e instanceof Error ? e.message : "Falha ao falar com o PDV" }, { status: 502 });
@@ -76,12 +91,12 @@ const dataHora = (d: string) =>
 const quantidade = (q: number) => q.toLocaleString("pt-BR", { maximumFractionDigits: 3 });
 
 export default function Vendas({ loaderData }: Route.ComponentProps) {
-	const { consulta, erro, pdv } = loaderData;
+	const { consulta, erro } = loaderData;
 	return (
 		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
 			<TituloPagina titulo='Vendas' descricao='As vendas de todas as lojas no PDV: procure por dia, cliente, número ou valor.' />
 			{consulta ? (
-				<Lista consulta={consulta} pdv={pdv} />
+				<Lista consulta={consulta} />
 			) : (
 				<Card className='border-amber-300/70 shadow-xs'>
 					<CardContent className='flex items-start gap-3 text-sm'>
@@ -97,7 +112,7 @@ export default function Vendas({ loaderData }: Route.ComponentProps) {
 	);
 }
 
-function Lista({ consulta, pdv }: { consulta: ConsultaVendas; pdv: string | null }) {
+function Lista({ consulta }: { consulta: ConsultaVendas }) {
 	const { filtro, lojas, formas, vendas, total, foraDoPeriodo, paginas, resumo } = consulta;
 	const [params, setParams] = useSearchParams();
 	const consultando = useNavigation().state === "loading";
@@ -395,7 +410,6 @@ function Lista({ consulta, pdv }: { consulta: ConsultaVendas; pdv: string | null
 					<Detalhe
 						venda={detalhe}
 						loja={lojas.find((l) => l.codigo === detalhe.loja)?.nome ?? detalhe.loja}
-						pdv={pdv}
 						onFechar={() => setAberta(null)}
 					/>
 				) : null}
@@ -514,7 +528,7 @@ function SituacaoCobrancas({ cobrancas, forma }: { cobrancas: CobrancaVendaPdv[]
 	);
 }
 
-function Detalhe({ venda, loja, pdv, onFechar }: { venda: VendaPdv; loja: string; pdv: string | null; onFechar: () => void }) {
+function Detalhe({ venda, loja, onFechar }: { venda: VendaPdv; loja: string; onFechar: () => void }) {
 	return (
 		<Card className='h-fit gap-0 py-0 shadow-xs lg:sticky lg:top-20'>
 			<div className='flex items-start justify-between gap-2 border-b p-4'>
@@ -594,44 +608,81 @@ function Detalhe({ venda, loja, pdv, onFechar }: { venda: VendaPdv; loja: string
 						<h3 className='text-xs font-medium text-muted-foreground'>
 							{venda.cobrancas.length === 1 ? (venda.cobrancas[0].tipo === "pix" ? "Pix na entrega" : "Boleto") : `${venda.cobrancas.length} parcelas`}
 						</h3>
-						<ul className='mt-2 space-y-1.5'>
+						<ul className='mt-2 divide-y'>
 							{venda.cobrancas.map((c) => (
-								<li key={c.parcela} className='flex items-center justify-between gap-2 text-xs'>
-									{pdv ? (
-										<a
-											href={`${pdv}/vendas/${venda.id}/boleto.pdf?parcela=${c.parcela}`}
-											target='_blank'
-											rel='noreferrer'
-											className='flex items-center gap-1.5 underline-offset-4 hover:underline'>
-											<FileText className='size-3.5 shrink-0' />
-											{c.parcela}/{c.parcelas} · {new Date(c.vencimento).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}
-										</a>
-									) : (
-										<span>
-											{c.parcela}/{c.parcelas}
-										</span>
-									)}
-									<span className='flex items-center gap-1.5'>
-										<span className='tabular-nums'>{formatCurrencyBRL(c.valor)}</span>
-										<Badge variant='secondary' className='font-mono text-[10px]'>
-											{c.situacao}
-										</Badge>
-									</span>
-								</li>
+								<Parcela key={c.parcela} vendaId={venda.id} cobranca={c} />
 							))}
 						</ul>
 					</div>
 				) : null}
 
-				{pdv ? (
-					<Button variant='outline' asChild>
-						<a href={`${pdv}/vendas/${venda.id}/cupom?via=2`} target='_blank' rel='noreferrer' title='Abre no PDV (precisa estar logado lá)'>
-							<Receipt className='size-4' /> Abrir cupom no PDV
+				<div className='flex gap-2'>
+					<Button variant='outline' asChild className='flex-1'>
+						<a href={`/vendas/${venda.id}/documento?tipo=cupom&via=2`} target='_blank' rel='noreferrer'>
+							<Receipt className='size-4' /> Cupom
 						</a>
 					</Button>
-				) : null}
+					{venda.cobrancas.some((c) => c.tipo === "pix") ? (
+						<Button variant='outline' asChild className='flex-1'>
+							<a href={`/vendas/${venda.id}/documento?tipo=pix`} target='_blank' rel='noreferrer'>
+								<QrCode className='size-4' /> QR do Pix
+							</a>
+						</Button>
+					) : null}
+				</div>
 			</div>
 		</Card>
+	);
+}
+
+/** Uma parcela (boleto ou Pix na entrega): abrir o documento e, se em aberto, dar baixa. */
+function Parcela({ vendaId, cobranca: c }: { vendaId: string; cobranca: CobrancaVendaPdv }) {
+	const [baixando, setBaixando] = useState(false);
+	const [baixada, setBaixada] = useState<string | null>(null);
+	const pix = c.tipo === "pix";
+	const vencimento = new Date(c.vencimento).toLocaleDateString("pt-BR", { timeZone: "UTC" });
+	return (
+		<li className='py-2 text-xs'>
+			<div className='flex items-center justify-between gap-2'>
+				<a
+					href={`/vendas/${vendaId}/documento?tipo=${pix ? "pix" : "boleto"}&parcela=${c.parcela}`}
+					target='_blank'
+					rel='noreferrer'
+					title={pix ? "Abrir o QR do Pix" : "Abrir o boleto (PDF)"}
+					className='flex items-center gap-1.5 underline-offset-4 hover:underline'>
+					{pix ? <QrCode className='size-3.5 shrink-0' /> : <FileText className='size-3.5 shrink-0' />}
+					{c.parcela}/{c.parcelas} · {vencimento}
+				</a>
+				<span className='flex items-center gap-1.5'>
+					<span className='tabular-nums'>{formatCurrencyBRL(c.valor)}</span>
+					<Badge variant='secondary' className='font-mono text-[10px]'>
+						{c.situacao}
+					</Badge>
+				</span>
+			</div>
+			{baixada ? (
+				<p className='mt-1.5 flex items-center gap-1 text-emerald-700'>
+					<Check className='size-3.5' /> {baixada}
+				</p>
+			) : c.emAberto ? (
+				baixando ? (
+					<div className='mt-2 rounded-md border bg-muted/30 p-2'>
+						<BaixaPeloPdv
+							boleto={{ origem: "pdv", id: c.id, valor: c.valor }}
+							onFechar={() => setBaixando(false)}
+							onBaixado={(m) => {
+								setBaixada(m);
+								setBaixando(false);
+							}}
+						/>
+					</div>
+				) : (
+					<Button size='sm' variant='outline' className='mt-1.5 h-7 text-xs' onClick={() => setBaixando(true)}>
+						Recebido
+					</Button>
+				)
+			) : null}
+		</li>
 	);
 }
 

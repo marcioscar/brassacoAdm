@@ -29,6 +29,7 @@ import {
 	type Devedor,
 	type ResultadoDaBusca,
 } from "~/models/pdv.server";
+import { usuarioContexto } from "~/models/sessao.server";
 
 export function meta() {
 	return [{ title: "Inadimplentes · BrasSaco Financeiro" }];
@@ -49,10 +50,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 	}
 }
 
-export async function action({ request }: Route.ActionArgs) {
+export async function action({ request, context }: Route.ActionArgs) {
 	const form = await request.formData();
 	const intencao = String(form.get("intencao") ?? "");
-	const campos: Record<string, string> = { intencao };
+	const campos: Record<string, string> = { intencao, usuario: context.get(usuarioContexto).nome };
 	for (const k of ["origem", "id", "forma", "valor"]) {
 		const v = form.get(k);
 		if (typeof v === "string") campos[k] = v;
