@@ -2,7 +2,13 @@ import { db } from "~/db.server";
 import { MAQUINAS_STONE } from "~/lib/stone";
 import { dataCivilBrasil, dataCivilISO, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { consultar, dataMongo, lerData, type DataBruta } from "~/models/erp.server";
-import { CONTAS_INTER, creditosInter, interConfigurado, type CreditoInter } from "~/models/inter.server";
+import {
+	CONTA_INTER_DA_LOJA,
+	CONTAS_INTER,
+	creditosInter,
+	interConfigurado,
+	type CreditoInter,
+} from "~/models/inter.server";
 
 /**
  * Conciliação dos cartões: cada dia em que a Stone depositou vira, depois que
@@ -351,28 +357,46 @@ async function cnpjsProprios() {
 	return new Set(r.cursor.firstBatch.map((c) => (c.cnpj ?? "").replace(/\D/g, "")).filter(Boolean));
 }
 
-/** Créditos do Inter por conta e dia, de `de` a `ate` (`YYYY-MM-DD`), mais recentes primeiro. */
-export async function getDiasPix(de: string, ate: string): Promise<ResultadoPix> {
+export type ExtratosInter = { porConta: Record<string, CreditoInter[]>; erros: string[] };
+
+/**
+ * Lê o extrato de todas as contas uma vez só (o Inter limita as chamadas), para
+ * a lista de pix e a conferência usarem o mesmo.
+ */
+export async function lerExtratosInter(de: string, ate: string): Promise<ExtratosInter> {
 	const erros: string[] = [];
+	const porConta: Record<string, CreditoInter[]> = {};
+	if (ate < de) return { porConta, erros };
+	await Promise.all(
+		CONTAS_INTER.map(async (c) => {
+			if (!interConfigurado(c.conta)) {
+				erros.push(`Inter ${c.conta}: sem credenciais no servidor`);
+				return;
+			}
+			try {
+				porConta[c.conta] = await creditosInter(c.conta, de, ate);
+			} catch (e) {
+				erros.push(e instanceof Error ? e.message : String(e));
+			}
+		}),
+	);
+	return { porConta, erros };
+}
+
+/** Créditos do Inter por conta e dia, de `de` a `ate` (`YYYY-MM-DD`), mais recentes primeiro. */
+export async function getDiasPix(de: string, ate: string, lidos: ExtratosInter): Promise<ResultadoPix> {
+	const erros = [...lidos.erros];
 	if (ate < de) return { dias: [], erros };
-	const contas = CONTAS_INTER.filter((c) => interConfigurado(c.conta));
-	const [proprios, excluidos, receitas, extratos] = await Promise.all([
+	const contas = CONTAS_INTER.filter((c) => lidos.porConta[c.conta]);
+	const extratos = contas.map((c) => lidos.porConta[c.conta].filter((x) => x.dia >= de && x.dia <= ate));
+	const [proprios, excluidos, receitas] = await Promise.all([
 		cnpjsProprios(),
 		db.inter_excluidos.findMany({ where: { dia: { gte: de, lte: ate } } }),
 		db.receitas.findMany({
 			where: { conta: "pix", data: { gte: dataDoDia(de), lt: somarDiasCivil(dataDoDia(ate), 1) } },
 			select: { valor: true, loja: true, data: true, origem_inter: true },
 		}),
-		Promise.all(
-			contas.map((c) =>
-				creditosInter(c.conta, de, ate).catch((e) => {
-					erros.push(e instanceof Error ? e.message : String(e));
-					return [] as CreditoInter[];
-				}),
-			),
-		),
 	]);
-	for (const c of CONTAS_INTER) if (!interConfigurado(c.conta)) erros.push(`Inter ${c.conta}: sem credenciais no servidor`);
 
 	const excluidosSet = new Set(excluidos.map((e) => `${e.conta}|${e.idTransacao}`));
 	const lancadas = new Map<string, number>();
@@ -463,4 +487,261 @@ export async function confirmarPix(conta: string, dia: string, excluir: string[]
 	await db.receitas.create({
 		data: { conta: "pix", descricao: "pix", valor, loja: c.loja, data: dataDoDia(dia), origem_inter: origem },
 	});
+}
+
+// ---------------------------------------------------------------------------
+// Conferência do pix e dos boletos: o que devia ter chegado e não chegou
+// ---------------------------------------------------------------------------
+
+/** Quantos dias antes da venda o pix antecipado pode ter entrado. */
+export const DIAS_ANTES_PIX_ANTECIPADO = 7;
+
+export type PixNaoEncontrado = {
+	conta: string;
+	loja: string;
+	vendaNumero: number | null;
+	/** `YYYY-MM-DD` */
+	dia: string;
+	/** `hh:mm` */
+	hora: string;
+	/** qr = cobrado pelo QR do PDV (tem txid); antecipado = o cliente fez o pix antes, na chave. */
+	forma: "qr" | "antecipado";
+	valor: number;
+	pagador: string | null;
+	/** O escritório já marcou como conferido no PDV. */
+	conferidoNoPdv: boolean;
+};
+
+export type ResumoPixConta = {
+	conta: string;
+	lojas: string[];
+	qr: { total: number; achados: number; valor: number };
+	antecipado: { total: number; achados: number; valor: number };
+};
+
+export type CobrancaAtrasada = {
+	loja: string;
+	cliente: string | null;
+	vendaNumero: number | null;
+	parcela: number;
+	parcelas: number;
+	/** `YYYY-MM-DD` */
+	vencimento: string;
+	valor: number;
+	situacao: string;
+	tipo: string;
+};
+
+export type ConferenciaPix = {
+	resumo: ResumoPixConta[];
+	naoEncontrados: PixNaoEncontrado[];
+	cobrancas: CobrancaAtrasada[];
+};
+
+type VendaPixPdv = {
+	loja: string;
+	numero?: number | null;
+	criadaEm: DataBruta;
+	forma: string;
+	total: number;
+	creditoUsado?: number | null;
+	pagamentos?: { forma: string; valor: number }[] | null;
+	pixTxid?: string | null;
+	pixPagador?: string | null;
+	pixConferidoEm?: DataBruta;
+};
+
+type CobrancaPdv = {
+	loja: string;
+	tipo?: string | null;
+	situacao: string;
+	valor: number;
+	vencimento: DataBruta;
+	vendaNumero?: number | null;
+	parcela?: number | null;
+	parcelas?: number | null;
+	clienteNome?: string | null;
+};
+
+function partesDaVenda(v: VendaPixPdv) {
+	if (v.pagamentos?.length) return v.pagamentos;
+	return [{ forma: v.forma, valor: Number(v.total || 0) - Number(v.creditoUsado || 0) }];
+}
+
+const distanciaDias = (a: string, b: string) => Math.abs(dataDoDia(a).getTime() - dataDoDia(b).getTime()) / 86_400_000;
+
+/**
+ * Cada pix que o PDV registrou de `de` a `ate` tem que estar no extrato da conta
+ * da loja: o do QR pelo txid (exato); o antecipado pelo valor, num crédito ainda
+ * não usado de até `DIAS_ANTES_PIX_ANTECIPADO` dias antes da venda a um dia
+ * depois. `lidos` precisa cobrir esses dias antes de `de`. Mais os boletos e
+ * cobranças pix do PDV vencidos e não pagos.
+ */
+export async function getConferenciaPix(de: string, ate: string, lidos: ExtratosInter): Promise<ConferenciaPix> {
+	const resumo: ResumoPixConta[] = [];
+	const naoEncontrados: PixNaoEncontrado[] = [];
+	const hoje = dataCivilISO(dataCivilBrasil(new Date()));
+
+	const [vendas, cobrancasPdv] = await Promise.all([
+		ate < de
+			? Promise.resolve([] as VendaPixPdv[])
+			: consultar<VendaPixPdv>("vendas", [
+					{
+						$match: {
+							criadaEm: {
+								$gte: dataMongo(new Date(dataDoDia(de).getTime() + 3 * 3600_000)),
+								$lt: dataMongo(new Date(somarDiasCivil(dataDoDia(ate), 1).getTime() + 3 * 3600_000)),
+							},
+							canceladaEm: null, // null também pega o campo ausente
+							$or: [{ forma: { $in: ["pix", "antecipado"] } }, { "pagamentos.forma": { $in: ["pix", "antecipado"] } }],
+						},
+					},
+					{
+						$project: {
+							loja: 1,
+							numero: 1,
+							criadaEm: 1,
+							forma: 1,
+							total: 1,
+							creditoUsado: 1,
+							pagamentos: 1,
+							pixTxid: 1,
+							pixPagador: 1,
+							pixConferidoEm: 1,
+						},
+					},
+				]),
+		consultar<CobrancaPdv>("cobrancas", [
+			{
+				$match: {
+					$or: [
+						{ situacao: "ATRASADO" },
+						// Expirado: não pode mais ser pago; só os do período, para não arrastar o histórico.
+						{ situacao: "EXPIRADO", vencimento: { $gte: dataMongo(dataDoDia(de)) } },
+					],
+				},
+			},
+			{ $lookup: { from: "vendas", localField: "vendaId", foreignField: "_id", as: "venda" } },
+			{
+				$project: {
+					loja: 1,
+					tipo: 1,
+					situacao: 1,
+					valor: 1,
+					vencimento: 1,
+					vendaNumero: 1,
+					parcela: 1,
+					parcelas: 1,
+					clienteNome: { $arrayElemAt: ["$venda.clienteNome", 0] },
+				},
+			},
+		]),
+	]);
+
+	for (const c of CONTAS_INTER) {
+		const creditos = lidos.porConta[c.conta];
+		if (!creditos) continue;
+		const lojas = Object.entries(CONTA_INTER_DA_LOJA)
+			.filter(([, conta]) => conta === c.conta)
+			.map(([loja]) => loja);
+		const r: ResumoPixConta = {
+			conta: c.conta,
+			lojas,
+			qr: { total: 0, achados: 0, valor: 0 },
+			antecipado: { total: 0, achados: 0, valor: 0 },
+		};
+		const porTxid = new Map(creditos.filter((x) => x.txid).map((x) => [x.txid, x]));
+		const usados = new Set<string>();
+		const antecipados: { v: VendaPixPdv; valor: number; dia: string; hora: string }[] = [];
+
+		const daConta = vendas
+			.filter((v) => CONTA_INTER_DA_LOJA[v.loja] === c.conta)
+			.map((v) => ({ v, instante: lerData(v.criadaEm) }))
+			.filter((x): x is { v: VendaPixPdv; instante: Date } => x.instante != null)
+			.sort((a, b) => a.instante.getTime() - b.instante.getTime());
+
+		for (const { v, instante } of daConta) {
+			const dia = dataCivilISO(dataCivilBrasil(instante));
+			const hora = instante.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+			for (const p of partesDaVenda(v)) {
+				const valor = arredondar(Number(p.valor || 0));
+				if (!(valor > 0)) continue;
+				if (p.forma === "pix") {
+					r.qr.total++;
+					r.qr.valor += valor;
+					const credito = v.pixTxid ? porTxid.get(v.pixTxid) : undefined;
+					if (credito) {
+						r.qr.achados++;
+						usados.add(credito.id);
+					} else {
+						naoEncontrados.push({
+							conta: c.conta,
+							loja: v.loja,
+							vendaNumero: v.numero ?? null,
+							dia,
+							hora,
+							forma: "qr",
+							valor,
+							pagador: null,
+							conferidoNoPdv: false,
+						});
+					}
+				} else if (p.forma === "antecipado") {
+					antecipados.push({ v, valor, dia, hora });
+				}
+			}
+		}
+
+		// Depois dos QR, para um antecipado não roubar o crédito de um pix com txid.
+		for (const a of antecipados) {
+			r.antecipado.total++;
+			r.antecipado.valor += a.valor;
+			const desde = dataCivilISO(somarDiasCivil(dataDoDia(a.dia), -DIAS_ANTES_PIX_ANTECIPADO));
+			const ateDia = dataCivilISO(somarDiasCivil(dataDoDia(a.dia), 1));
+			const candidatos = creditos
+				.filter((x) => !usados.has(x.id) && Math.abs(x.valor - a.valor) < 0.01 && x.dia >= desde && x.dia <= ateDia)
+				// Primeiro o pix direto na chave (sem txid), depois o mais perto do dia da venda.
+				.sort((x, y) => Number(Boolean(x.txid)) - Number(Boolean(y.txid)) || distanciaDias(x.dia, a.dia) - distanciaDias(y.dia, a.dia));
+			if (candidatos[0]) {
+				r.antecipado.achados++;
+				usados.add(candidatos[0].id);
+			} else {
+				naoEncontrados.push({
+					conta: c.conta,
+					loja: a.v.loja,
+					vendaNumero: a.v.numero ?? null,
+					dia: a.dia,
+					hora: a.hora,
+					forma: "antecipado",
+					valor: a.valor,
+					pagador: a.v.pixPagador?.trim() || null,
+					conferidoNoPdv: lerData(a.v.pixConferidoEm) != null,
+				});
+			}
+		}
+		r.qr.valor = arredondar(r.qr.valor);
+		r.antecipado.valor = arredondar(r.antecipado.valor);
+		resumo.push(r);
+	}
+
+	const cobrancas: CobrancaAtrasada[] = cobrancasPdv
+		.map((c) => {
+			const venc = lerData(c.vencimento);
+			return {
+				loja: c.loja,
+				cliente: c.clienteNome ?? null,
+				vendaNumero: c.vendaNumero ?? null,
+				parcela: c.parcela ?? 1,
+				parcelas: c.parcelas ?? 1,
+				vencimento: venc ? dataCivilISO(dataCivilBrasil(venc)) : "",
+				valor: Number(c.valor || 0),
+				situacao: c.situacao,
+				tipo: c.tipo === "pix" ? "pix" : "boleto",
+			};
+		})
+		.filter((c) => c.vencimento && c.vencimento < hoje)
+		.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+
+	naoEncontrados.sort((a, b) => b.dia.localeCompare(a.dia) || b.hora.localeCompare(a.hora));
+	return { resumo, naoEncontrados, cobrancas };
 }

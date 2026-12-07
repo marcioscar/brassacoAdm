@@ -2,16 +2,20 @@ import { Fragment, useState } from "react";
 import { useFetcher, useSearchParams } from "react-router";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Route } from "./+types/conciliacao";
-import { dataCivilISO, obterHojeDataCivilUTC, somarDiasCivil } from "~/lib/mes-ano";
+import { dataCivilISO, obterHojeDataCivilUTC, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { formatCurrencyBRL } from "~/lib/formatters";
 import { INICIO_FLUXO } from "~/lib/fluxo";
 import {
 	confirmarCartao,
 	confirmarPix,
+	DIAS_ANTES_PIX_ANTECIPADO,
 	getConferenciaCartao,
+	getConferenciaPix,
 	getDiasCartao,
 	getDiasPix,
+	lerExtratosInter,
 	type ConferenciaCartao,
+	type ConferenciaPix,
 	type DepositoMaquina,
 	type DiaPix,
 } from "~/models/conciliacao.server";
@@ -58,12 +62,17 @@ export async function loader({ request }: Route.LoaderArgs) {
 	}
 	// O extrato de hoje ainda está incompleto: o pix vai até ontem.
 	const ontem = dataCivilISO(somarDiasCivil(hoje, -1));
-	const [cartoes, pix, conferencia] = await Promise.all([
+	// Uma leitura do extrato para a lista e a conferência; começa antes porque o
+	// pix antecipado pode ter entrado dias antes da venda.
+	const inicioExtrato = dataCivilISO(somarDiasCivil(parseDataCivilISO(de) ?? hoje, -DIAS_ANTES_PIX_ANTECIPADO));
+	const extratos = await lerExtratosInter(inicioExtrato, ontem);
+	const [cartoes, pix, conferencia, conferenciaPix] = await Promise.all([
 		getDiasCartao(de, dataCivilISO(hoje)),
-		getDiasPix(de, ontem),
+		getDiasPix(de, ontem, extratos),
 		getConferenciaCartao(de, new Map(status.map((s) => [s.stoneCode, s.ultimoDia]))),
+		getConferenciaPix(de, ontem, extratos),
 	]);
-	return { dias, status, cartoes, pix, conferencia };
+	return { dias, status, cartoes, pix, conferencia, conferenciaPix };
 }
 
 function texto(formData: FormData, campo: string) {
@@ -126,7 +135,7 @@ function totaisPorConta(maquinas: DepositoMaquina[]) {
 }
 
 export default function Conciliacao({ loaderData }: Route.ComponentProps) {
-	const { dias, status, cartoes, pix, conferencia } = loaderData;
+	const { dias, status, cartoes, pix, conferencia, conferenciaPix } = loaderData;
 	const [searchParams, setSearchParams] = useSearchParams();
 	const fetcherTodos = useFetcher<typeof action>();
 	const fetcherSync = useFetcher<typeof action>();
@@ -297,7 +306,7 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 				</Table>
 			</div>
 
-			<SecaoPix dias={pix.dias} erros={pix.erros} />
+			<SecaoPix dias={pix.dias} erros={pix.erros} conferencia={conferenciaPix} />
 		</div>
 	);
 }
@@ -452,12 +461,133 @@ function StatusCartao({ maquina, dia }: { maquina: DepositoMaquina; dia: string 
 	return form("Confirmar", "default");
 }
 
+const NOME_CONTA_INTER: Record<string, string> = { MATRIZ: "Matriz", NRT: "NRT", SDS: "SDS" };
+
+function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix }) {
+	const { resumo, naoEncontrados, cobrancas } = conferencia;
+	const totalCobrancas = cobrancas.reduce((s, c) => s + c.valor, 0);
+
+	return (
+		<div className='grid gap-4 lg:grid-cols-2'>
+			<div className='rounded-md border p-4'>
+				<h3 className='font-semibold'>Pix do PDV x extrato</h3>
+				<p className='mt-1 text-sm text-muted-foreground'>
+					Cada pix registrado no PDV tem que estar no extrato da conta da loja: o do QR pelo código da cobrança; o
+					antecipado pelo valor, de até {DIAS_ANTES_PIX_ANTECIPADO} dias antes da venda a um dia depois.
+				</p>
+				<div className='mt-2 flex flex-col gap-0.5 text-sm'>
+					{resumo.map((r) => (
+						<div key={r.conta} className='flex flex-wrap gap-x-3'>
+							<span className='w-36 font-medium'>
+								Inter {NOME_CONTA_INTER[r.conta] ?? r.conta}{" "}
+								<span className='font-normal text-muted-foreground'>({r.lojas.join(" + ")})</span>
+							</span>
+							<span className={r.qr.achados < r.qr.total ? "text-amber-700" : "text-muted-foreground"}>
+								QR {r.qr.achados}/{r.qr.total}
+							</span>
+							<span className={r.antecipado.achados < r.antecipado.total ? "text-amber-700" : "text-muted-foreground"}>
+								antecipado {r.antecipado.achados}/{r.antecipado.total}
+							</span>
+						</div>
+					))}
+				</div>
+				{naoEncontrados.length === 0 ? (
+					<p className='mt-2 text-sm text-emerald-700'>Todos os pix do PDV no período estão no extrato.</p>
+				) : (
+					<Table className='mt-2'>
+						<TableHeader>
+							<TableRow>
+								<TableHead>Venda</TableHead>
+								<TableHead>Loja</TableHead>
+								<TableHead>Pix</TableHead>
+								<TableHead className='text-right'>Valor</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{naoEncontrados.map((p, i) => (
+								<TableRow key={`${p.loja}-${p.vendaNumero}-${p.forma}-${i}`}>
+									<TableCell>
+										{rotuloDia(p.dia)} {p.hora}
+										{p.vendaNumero != null ? <span className='block text-xs text-muted-foreground'>venda #{p.vendaNumero}</span> : null}
+									</TableCell>
+									<TableCell>{p.loja}</TableCell>
+									<TableCell className='text-sm'>
+										{p.forma === "qr" ? "QR do PDV" : "antecipado"}
+										{p.pagador ? <span className='block text-xs text-muted-foreground'>de {p.pagador}</span> : null}
+										{p.conferidoNoPdv ? (
+											<Badge variant='outline' className='mt-0.5'>
+												conferido no PDV
+											</Badge>
+										) : null}
+									</TableCell>
+									<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(p.valor)}</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				)}
+				{naoEncontrados.length ? (
+					<p className='mt-2 text-xs text-muted-foreground'>
+						Antecipado não encontrado: o cliente pode ter pago em outra conta, em partes, ou um valor diferente do da
+						venda. Confira no extrato.
+					</p>
+				) : null}
+			</div>
+
+			<div className='rounded-md border p-4'>
+				<h3 className='font-semibold'>Boletos e cobranças vencidos</h3>
+				{cobrancas.length === 0 ? (
+					<p className='mt-1 text-sm text-emerald-700'>Nenhum boleto ou cobrança do PDV vencido sem pagamento.</p>
+				) : (
+					<>
+						<p className='mt-1 text-sm text-amber-700'>
+							{cobrancas.length} {cobrancas.length === 1 ? "cobrança vencida" : "cobranças vencidas"} sem pagamento:{" "}
+							<span className='font-mono font-medium tabular-nums'>{formatCurrencyBRL(totalCobrancas)}</span>.
+						</p>
+						<Table className='mt-2'>
+							<TableHeader>
+								<TableRow>
+									<TableHead>Vencimento</TableHead>
+									<TableHead>Cliente</TableHead>
+									<TableHead>Situação</TableHead>
+									<TableHead className='text-right'>Valor</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{cobrancas.map((c, i) => (
+									<TableRow key={`${c.loja}-${c.vendaNumero}-${c.parcela}-${i}`}>
+										<TableCell>{rotuloDia(c.vencimento)}</TableCell>
+										<TableCell className='text-sm'>
+											{c.cliente ?? "Cliente"}
+											<span className='block text-xs text-muted-foreground'>
+												{c.loja} · {c.tipo}
+												{c.vendaNumero != null ? ` · venda #${c.vendaNumero}` : ""}
+												{c.parcelas > 1 ? ` · parcela ${c.parcela}/${c.parcelas}` : ""}
+											</span>
+										</TableCell>
+										<TableCell>
+											<Badge variant='outline' className={c.situacao === "EXPIRADO" ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700"}>
+												{c.situacao === "EXPIRADO" ? "expirado" : "atrasado"}
+											</Badge>
+										</TableCell>
+										<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(c.valor)}</TableCell>
+									</TableRow>
+								))}
+							</TableBody>
+						</Table>
+					</>
+				)}
+			</div>
+		</div>
+	);
+}
+
 /** Desmarcados por padrão: os já desmarcados e, se ainda não lançado, os vindos de empresa do grupo. */
 function excluidosPadrao(d: DiaPix) {
 	return d.creditos.filter((c) => c.excluido || (d.status === "pendente" && c.proprio)).map((c) => c.id);
 }
 
-function SecaoPix({ dias, erros }: { dias: DiaPix[]; erros: string[] }) {
+function SecaoPix({ dias, erros, conferencia }: { dias: DiaPix[]; erros: string[]; conferencia: ConferenciaPix }) {
 	const fetcherTodos = useFetcher<typeof action>();
 	const [abertos, setAbertos] = useState<Set<string>>(new Set());
 	const pendentes = dias.filter((d) => d.status === "pendente");
@@ -500,6 +630,7 @@ function SecaoPix({ dias, erros }: { dias: DiaPix[]; erros: string[] }) {
 			</p>
 			{erros.length ? <p className='text-sm text-red-600'>{erros.join(" · ")}</p> : null}
 			{fetcherTodos.data?.erro ? <p className='text-sm text-red-600'>{fetcherTodos.data.erro}</p> : null}
+			<ConferenciaPixBoletos conferencia={conferencia} />
 			<div className='rounded-md border'>
 				<Table>
 					<TableHeader>

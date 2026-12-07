@@ -16,6 +16,9 @@ export const CONTAS_INTER = [
 	{ conta: "SDS", loja: "SDS", titular: "Sacobras" },
 ] as const;
 
+/** Conta do Inter onde cai o pix de cada loja: QI e QNE (matriz e filial) dividem a da matriz. */
+export const CONTA_INTER_DA_LOJA: Record<string, string> = { QI: "MATRIZ", QNE: "MATRIZ", NRT: "NRT", SDS: "SDS" };
+
 export type CreditoInter = {
 	id: string;
 	dia: string;
@@ -26,6 +29,8 @@ export type CreditoInter = {
 	titulo: string;
 	pagador: string;
 	cpfCnpjPagador: string;
+	/** txid do pix cobrado por QR (o PDV gera `PDV…`); vazio no pix direto na chave. */
+	txid: string;
 	/** Pix/boleto vindo de quem: nome, descrição do pix… para o usuário reconhecer. */
 	descricao: string;
 };
@@ -109,6 +114,7 @@ type TransacaoInter = {
 		nomeEmpresaPagador?: string;
 		cpfCnpjPagador?: string;
 		descricaoPix?: string;
+		txId?: string;
 	};
 };
 
@@ -144,6 +150,7 @@ export async function creditosInter(conta: string, de: string, ate: string): Pro
 				titulo: t.titulo ?? "",
 				pagador,
 				cpfCnpjPagador: (d.cpfCnpjPagador ?? "").replace(/\D/g, ""),
+				txid: (d.txId ?? "").trim(),
 				descricao: [pagador, d.descricaoPix].filter(Boolean).join(" · ") || t.descricao || t.titulo || "",
 			});
 		}
