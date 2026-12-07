@@ -24,7 +24,6 @@ import { cn } from "~/lib/utils";
 import {
 	acaoInadimplentesPdv,
 	consultarInadimplentesPdv,
-	urlDoPdv,
 	type ConsultaInadimplentes,
 	type Devedor,
 	type ResultadoDaBusca,
@@ -44,9 +43,9 @@ export function meta() {
 export async function loader({ request }: Route.LoaderArgs) {
 	const loja = new URL(request.url).searchParams.get("loja") || null;
 	try {
-		return { consulta: await consultarInadimplentesPdv(loja), erro: null, pdv: urlDoPdv() };
+		return { consulta: await consultarInadimplentesPdv(loja), erro: null };
 	} catch (e) {
-		return { consulta: null, erro: e instanceof Error ? e.message : "Falha ao consultar o PDV", pdv: urlDoPdv() };
+		return { consulta: null, erro: e instanceof Error ? e.message : "Falha ao consultar o PDV" };
 	}
 }
 
@@ -91,11 +90,11 @@ function formatarDocumento(doc: string | null) {
 }
 
 export default function Inadimplentes({ loaderData }: Route.ComponentProps) {
-	const { consulta, erro, pdv } = loaderData;
+	const { consulta, erro } = loaderData;
 	return (
 		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
 			{consulta ? (
-				<Painel consulta={consulta} pdv={pdv} />
+				<Painel consulta={consulta} />
 			) : (
 				<>
 					<TituloPagina titulo='Inadimplentes' descricao='Quem está devendo: boletos do PDV e do sistema antigo, no Inter.' />
@@ -114,7 +113,7 @@ export default function Inadimplentes({ loaderData }: Route.ComponentProps) {
 	);
 }
 
-function Painel({ consulta, pdv }: { consulta: ConsultaInadimplentes; pdv: string | null }) {
+function Painel({ consulta }: { consulta: ConsultaInadimplentes }) {
 	const { devedores, expirados, resumo, pagamentos, loja, lojas } = consulta;
 	const [, setParams] = useSearchParams();
 	const busca = useFetcher<{ ok: true; busca: ResultadoDaBusca } | { ok: false; erro: string }>();
@@ -147,18 +146,16 @@ function Painel({ consulta, pdv }: { consulta: ConsultaInadimplentes; pdv: strin
 							</button>
 						))}
 					</div>
-					{pdv ? (
-						<Button variant='outline' asChild>
-							<a
-								href={`${pdv}/admin/inadimplentes/impressao${loja ? `?loja=${loja}` : ""}`}
-								target='_blank'
-								rel='noreferrer'
-								title='Abre a folha no PDV (precisa estar logado lá)'>
-								<Printer className='size-4' />
-								Imprimir no PDV
-							</a>
-						</Button>
-					) : null}
+					<Button variant='outline' asChild>
+						<a
+							href={`/inadimplentes/impressao${loja ? `?loja=${loja}` : ""}`}
+							target='_blank'
+							rel='noreferrer'
+							title='Abre a folha para imprimir ou salvar em PDF'>
+							<Printer className='size-4' />
+							Imprimir
+						</a>
+					</Button>
 					<busca.Form method='post'>
 						<input type='hidden' name='intencao' value='buscar' />
 						<Button type='submit' disabled={buscando}>

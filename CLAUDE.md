@@ -95,7 +95,7 @@ Every screen requires login with the **PDV's e-mail and password, gerentes only*
 
 `/vendas` is the PDV's /admin/vendas through `{PDV_URL}/api/financeiro/vendas` (read only, plus marking a Pix antecipado as found in the statement and the baixa of an open parcela). The boleto PDF, the cupom and the Pix-na-entrega QR come from the same API (`?documento=boleto|cupom|pix`) through `/vendas/:vendaId/documento?tipo=…`, so they open without a PDV login. Each venda comes with `rotuloPagamento`, `condicaoRotulo`, `valorPixAntecipado` and `geraCobranca` computed by the PDV.
 
-`/inadimplentes` works the same way through `{PDV_URL}/api/financeiro/inadimplentes` (devedores, expirados, resumo, últimos pagamentos, baixa and "Atualizar do Inter", all done by the PDV). The baixa form is `app/components/baixa-pdv.tsx`.
+`/inadimplentes` works the same way through `{PDV_URL}/api/financeiro/inadimplentes` (devedores, expirados, resumo, últimos pagamentos, baixa and "Atualizar do Inter", all done by the PDV). The print sheets come from the same APIs (`?documento=impressao`) through `/inadimplentes/impressao` and `/contas_a_receber/impressao` (the latter with the screen's filter). The baixa form is `app/components/baixa-pdv.tsx`.
 
 `/contas_a_receber` shows the PDV's carteira (`cobrancas` + `boletos_externos`) through the PDV's own API, `GET/POST {PDV_URL}/api/financeiro/recebiveis` with `Authorization: Bearer {PDV_API_KEY}` (the PDV checks it against its `FINANCEIRO_API_KEY`). The query and the baixa are the PDV's (`consultarRecebiveis`, `baixarNaLoja`, `confirmarPixNaChave`): the PDV cancels the boleto / takes the QR off the air at Inter and records `baixadoPor = "Financeiro"`. This app never writes to `cobrancas` nor calls Inter for it (`app/models/pdv.server.ts`).
 

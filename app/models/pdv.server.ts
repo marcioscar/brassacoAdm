@@ -254,22 +254,43 @@ export async function conferirPixNoPdv(vendaId: string, usuario: string) {
  * entrega), para abrir aqui sem login no PDV. Devolve a resposta do PDV como veio.
  */
 export async function documentoDoPdv(vendaId: string, documento: "boleto" | "cupom" | "pix", extra: URLSearchParams) {
-	const base = urlDoPdv();
-	const chave = process.env.PDV_API_KEY?.trim();
-	if (!base || !chave) return new Response("Falta configurar PDV_URL e PDV_API_KEY", { status: 503 });
 	const busca = new URLSearchParams(extra);
 	busca.set("documento", documento);
 	busca.set("vendaId", vendaId);
+	return repassarDoPdv("vendas", busca);
+}
+
+/** A folha de conferência de Contas a receber do PDV, com o filtro da tela. */
+export async function impressaoRecebiveisPdv(filtro: URLSearchParams, usuario: string) {
+	const busca = new URLSearchParams(filtro);
+	busca.delete("pagina");
+	busca.set("documento", "impressao");
+	busca.set("usuario", usuario);
+	return repassarDoPdv("recebiveis", busca);
+}
+
+/** A folha de impressão de Inadimplentes do PDV, com quem a emitiu no rodapé. */
+export async function impressaoInadimplentesPdv(loja: string | null, usuario: string) {
+	const busca = new URLSearchParams({ documento: "impressao", usuario });
+	if (loja) busca.set("loja", loja);
+	return repassarDoPdv("inadimplentes", busca);
+}
+
+/** Busca um documento no PDV e devolve a resposta como veio (tipo, nome do arquivo). */
+async function repassarDoPdv(rota: "vendas" | "inadimplentes" | "recebiveis", busca: URLSearchParams) {
+	const base = urlDoPdv();
+	const chave = process.env.PDV_API_KEY?.trim();
+	if (!base || !chave) return new Response("Falta configurar PDV_URL e PDV_API_KEY", { status: 503 });
 	let r: Response;
 	try {
-		r = await fetch(`${base}/api/financeiro/vendas?${busca}`, {
+		r = await fetch(`${base}/api/financeiro/${rota}?${busca}`, {
 			headers: { authorization: `Bearer ${chave}` },
 			signal: AbortSignal.timeout(60_000),
 		});
 	} catch {
 		return new Response("O PDV não respondeu; tente de novo em instantes", { status: 502 });
 	}
-	const headers = new Headers({ "cache-control": "private, max-age=60" });
+	const headers = new Headers({ "cache-control": r.headers.get("cache-control") ?? "private, max-age=60" });
 	for (const h of ["content-type", "content-disposition"]) {
 		const v = r.headers.get(h);
 		if (v) headers.set(h, v);

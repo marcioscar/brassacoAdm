@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { data, Link, useFetcher, useNavigation, useSearchParams } from "react-router";
-import { AlertCircle, CircleCheck, FileText, HandCoins, Search, TriangleAlert, Wallet } from "lucide-react";
+import { AlertCircle, CircleCheck, FileText, HandCoins, Printer, Search, TriangleAlert, Wallet } from "lucide-react";
 import type { Route } from "./+types/contas_a_receber";
 import { BaixaPeloPdv } from "~/components/baixa-pdv";
 import { GradeKpis, Kpi, TituloPagina } from "~/components/pagina";
@@ -333,6 +333,16 @@ function Carteira({ consulta, pdv }: { consulta: ConsultaRecebiveis; pdv: string
 						</Button>
 						<Button type='button' variant='outline' onClick={() => setParams(new URLSearchParams())}>
 							Limpar
+						</Button>
+						{/* A folha de conferência da gaveta, com o mesmo filtro da tela. */}
+						<Button type='button' variant='outline' asChild>
+							<a
+								href={`/contas_a_receber/impressao${params.toString() ? `?${params}` : ""}`}
+								target='_blank'
+								rel='noreferrer'
+								title='Folha de conferência com o filtro da tela, para imprimir ou salvar em PDF'>
+								<Printer className='size-4' /> Imprimir
+							</a>
 						</Button>
 					</div>
 				</form>
