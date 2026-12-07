@@ -4,7 +4,7 @@
  * indicador com mini-gráfico e faixa de indicadores secundários.
  */
 import { AlertCircle, TrendingDown, TrendingUp, type LucideIcon } from "lucide-react";
-import { Area, AreaChart, ResponsiveContainer } from "recharts";
+import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
 import { Card } from "~/components/ui/card";
 import { cn } from "~/lib/utils";
 
@@ -96,9 +96,24 @@ export function LinhaVariacao({
 }
 
 /** Mini-gráfico no rodapé do cartão. */
-export function Sparkline({ dados, cor, id }: { dados: number[]; cor: string; id: string }) {
+const reais = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+export function Sparkline({
+	dados,
+	cor,
+	id,
+	rotulos,
+	formatar = reais,
+}: {
+	dados: number[];
+	cor: string;
+	id: string;
+	/** O nome de cada ponto (ex.: "nov/26"): com ele, passar o mouse mostra o mês e o valor. */
+	rotulos?: string[];
+	formatar?: (v: number) => string;
+}) {
 	if (dados.length < 2) return null;
-	const pontos = dados.map((v, i) => ({ i, v }));
+	const pontos = dados.map((v, i) => ({ i, v, rotulo: rotulos?.[i] ?? "" }));
 	return (
 		<div className='h-12 w-full'>
 			<ResponsiveContainer width='100%' height='100%'>
@@ -109,7 +124,35 @@ export function Sparkline({ dados, cor, id }: { dados: number[]; cor: string; id
 							<stop offset='100%' stopColor={cor} stopOpacity={0} />
 						</linearGradient>
 					</defs>
-					<Area dataKey='v' type='monotone' stroke={cor} strokeWidth={1.5} fill={`url(#${id})`} isAnimationActive={false} />
+					{rotulos ? (
+						<Tooltip
+							cursor={{ stroke: cor, strokeOpacity: 0.35, strokeDasharray: "3 3" }}
+							offset={12}
+							// O cartão corta o que passa da borda: a dica fica acima da linha, dentro dele.
+							position={{ y: -46 }}
+							allowEscapeViewBox={{ x: false, y: true }}
+							wrapperStyle={{ zIndex: 20, outline: "none" }}
+							content={({ active, payload }) => {
+								const p = payload?.[0]?.payload as { v: number; rotulo: string } | undefined;
+								if (!active || !p) return null;
+								return (
+									<div className='rounded-md border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap shadow-md'>
+										<div className='text-muted-foreground capitalize'>{p.rotulo}</div>
+										<div className={cn("font-semibold tabular-nums", p.v < 0 && "text-red-600")}>{formatar(p.v)}</div>
+									</div>
+								);
+							}}
+						/>
+					) : null}
+					<Area
+						dataKey='v'
+						type='monotone'
+						stroke={cor}
+						strokeWidth={1.5}
+						fill={`url(#${id})`}
+						isAnimationActive={false}
+						activeDot={rotulos ? { r: 3, fill: cor, strokeWidth: 0 } : false}
+					/>
 				</AreaChart>
 			</ResponsiveContainer>
 		</div>
@@ -125,6 +168,7 @@ export function Kpi({
 	valorClasse,
 	linha,
 	historico,
+	historicoRotulos,
 	erro,
 }: {
 	titulo: string;
@@ -134,6 +178,8 @@ export function Kpi({
 	valorClasse?: string;
 	linha?: React.ReactNode;
 	historico?: number[];
+	/** O mês de cada ponto do `historico`, para mostrar ao passar o mouse. */
+	historicoRotulos?: string[];
 	erro?: string;
 }) {
 	return (
@@ -168,7 +214,12 @@ export function Kpi({
 				)}
 			</div>
 			{historico && !erro ? (
-				<Sparkline dados={historico} cor={TONS[tom].cor} id={`spark-${tom}-${titulo.replace(/\W/g, "")}`} />
+				<Sparkline
+					dados={historico}
+					rotulos={historicoRotulos}
+					cor={TONS[tom].cor}
+					id={`spark-${tom}-${titulo.replace(/\W/g, "")}`}
+				/>
 			) : null}
 		</Card>
 	);

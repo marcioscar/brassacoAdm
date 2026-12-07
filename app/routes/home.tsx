@@ -509,6 +509,8 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 	const mesCorrente = hoje.mes === mesAnoSelecionado.mes && hoje.ano === mesAnoSelecionado.ano;
 	const diaDeHoje = obterHojeDataCivilUTC().getUTCDate();
 	const historico = mesCorrente ? tendencia.slice(0, -1) : tendencia;
+	// "nov/26": o mês de cada ponto dos mini-gráficos, mostrado ao passar o mouse.
+	const rotulosHistorico = historico.map((m) => `${NOMES_MES[m.mesAno.mes - 1].slice(0, 3).toLowerCase()}/${String(m.mesAno.ano).slice(2)}`);
 	const nomeMes = NOMES_MES[mesAnoSelecionado.mes - 1];
 	const nomeMesAnterior = NOMES_MES[anterior.mesAno.mes - 1].slice(0, 3);
 	const parcial = <span>parcial · dia {diaDeHoje} de {diasNoMes(mesAnoSelecionado)}</span>;
@@ -581,6 +583,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 					valor={formatCurrencyBRL(totais.receitas)}
 					linha={mesCorrente ? parcial : <LinhaVariacao pct={variacao(totais.receitas, anterior.totais.receitas)} contra={nomeMesAnterior} />}
 					historico={historico.map((m) => m.totais.receitas)}
+					historicoRotulos={rotulosHistorico}
 				/>
 				<Kpi
 					titulo='Despesas pagas'
@@ -593,6 +596,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 						)
 					}
 					historico={historico.map((m) => m.totais.despesas)}
+					historicoRotulos={rotulosHistorico}
 				/>
 				<Kpi
 					titulo='Compras (NF)'
@@ -605,6 +609,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 						)
 					}
 					historico={historico.map((m) => m.totais.compras)}
+					historicoRotulos={rotulosHistorico}
 				/>
 				<Kpi
 					titulo='Lucro líquido'
@@ -621,6 +626,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 						</>
 					}
 					historico={historico.map((m) => m.saude.lucroLiquido)}
+					historicoRotulos={rotulosHistorico}
 				/>
 			</GradeKpis>
 
