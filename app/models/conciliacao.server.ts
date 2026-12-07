@@ -2,6 +2,7 @@ import { db } from "~/db.server";
 import { MAQUINAS_STONE } from "~/lib/stone";
 import { dataCivilBrasil, dataCivilISO, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { consultar, dataMongo, lerData, type DataBruta } from "~/models/erp.server";
+import { DIAS_ANTES_PIX_ANTECIPADO } from "~/lib/fluxo";
 import {
 	CONTA_INTER_DA_LOJA,
 	CONTAS_INTER,
@@ -493,8 +494,6 @@ export async function confirmarPix(conta: string, dia: string, excluir: string[]
 // Conferência do pix e dos boletos: o que devia ter chegado e não chegou
 // ---------------------------------------------------------------------------
 
-/** Quantos dias antes da venda o pix antecipado pode ter entrado. */
-export const DIAS_ANTES_PIX_ANTECIPADO = 7;
 
 export type PixNaoEncontrado = {
 	conta: string;

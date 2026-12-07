@@ -1,14 +1,24 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { useFetcher, useSearchParams } from "react-router";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import {
+	Check,
+	ChevronDown,
+	ChevronRight,
+	CircleCheck,
+	CreditCard,
+	Landmark,
+	QrCode,
+	RefreshCw,
+	TriangleAlert,
+} from "lucide-react";
+import { cn } from "~/lib/utils";
 import type { Route } from "./+types/conciliacao";
 import { dataCivilISO, obterHojeDataCivilUTC, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { formatCurrencyBRL } from "~/lib/formatters";
-import { INICIO_FLUXO } from "~/lib/fluxo";
+import { DIAS_ANTES_PIX_ANTECIPADO, INICIO_FLUXO } from "~/lib/fluxo";
 import {
 	confirmarCartao,
 	confirmarPix,
-	DIAS_ANTES_PIX_ANTECIPADO,
 	getConferenciaCartao,
 	getConferenciaPix,
 	getDiasCartao,
@@ -17,9 +27,10 @@ import {
 	type ConferenciaCartao,
 	type ConferenciaPix,
 	type DepositoMaquina,
+	type DiaCartao,
 	type DiaPix,
 } from "~/models/conciliacao.server";
-import { sincronizarStone, statusStone } from "~/models/stone.server";
+import { sincronizarStone, statusStone, type StatusMaquinaStone } from "~/models/stone.server";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
 import {
@@ -105,329 +116,452 @@ export async function action({ request }: Route.ActionArgs) {
 	return { erro: null };
 }
 
+// ---------------------------------------------------------------------------
+// Formatação
+// ---------------------------------------------------------------------------
+
 const DIAS_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-function rotuloDia(iso: string) {
+const DIAS_SEMANA_LONGO = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+
+function partesDia(iso: string) {
 	const [y, m, d] = iso.split("-").map(Number);
-	return `${DIAS_SEMANA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+	return { semana: new Date(Date.UTC(y, m - 1, d)).getUTCDay(), dd: String(d).padStart(2, "0"), mm: String(m).padStart(2, "0") };
 }
-
-function rotuloConta(m: DepositoMaquina) {
-	const contas = [...new Set(m.depositos.map((d) => `${d.agencia ?? "?"} / ${d.conta ?? "?"}`))];
-	const banco = m.depositos[0]?.banco === "237" ? "Bradesco" : `Banco ${m.depositos[0]?.banco ?? "?"}`;
-	return `${banco} ${contas.join(", ")}`;
+function rotuloDia(iso: string) {
+	const p = partesDia(iso);
+	return `${DIAS_SEMANA[p.semana]} ${p.dd}/${p.mm}`;
 }
-
-/** Total depositado no dia por conta bancária, para bater com o extrato de cada conta. */
-function totaisPorConta(maquinas: DepositoMaquina[]) {
-	const porConta = new Map<string, { rotulo: string; valor: number; lojas: Set<string>; titulares: Set<string> }>();
-	for (const m of maquinas) {
-		for (const dep of m.depositos) {
-			const banco = dep.banco === "237" ? "Bradesco" : `Banco ${dep.banco ?? "?"}`;
-			const rotulo = `${banco} ${dep.agencia ?? "?"} / ${dep.conta ?? "?"}`;
-			const atual = porConta.get(rotulo) ?? { rotulo, valor: 0, lojas: new Set(), titulares: new Set() };
-			atual.valor += dep.valor;
-			atual.lojas.add(m.loja);
-			atual.titulares.add(m.titular.replace(/ filial$/, ""));
-			porConta.set(rotulo, atual);
-		}
-	}
-	return [...porConta.values()].sort((a, b) => a.rotulo.localeCompare(b.rotulo));
+function rotuloDiaLongo(iso: string) {
+	const p = partesDia(iso);
+	return `${DIAS_SEMANA_LONGO[p.semana]}, ${p.dd}/${p.mm}`;
 }
-
-export default function Conciliacao({ loaderData }: Route.ComponentProps) {
-	const { dias, status, cartoes, pix, conferencia, conferenciaPix } = loaderData;
-	const [searchParams, setSearchParams] = useSearchParams();
-	const fetcherTodos = useFetcher<typeof action>();
-	const fetcherSync = useFetcher<typeof action>();
-
-	const pendentes = cartoes.flatMap((d) => d.maquinas.filter((m) => m.status === "pendente").map((m) => ({ ...m, dia: d.dia })));
-	const diasStone = status.reduce((s, m) => s + m.pendentes, 0);
-
-	return (
-		<div className='container mx-auto flex flex-col gap-4'>
-			<div className='flex flex-wrap items-center gap-4'>
-				<h1 className='text-2xl font-bold'>Conciliação</h1>
-				<Select
-					value={String(dias)}
-					onValueChange={(v) => {
-						const params = new URLSearchParams(searchParams);
-						if (v === "15") params.delete("dias");
-						else params.set("dias", v);
-						setSearchParams(params);
-					}}>
-					<SelectTrigger className='w-[150px]'>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent>
-						{OPCOES_DIAS.map((d) => (
-							<SelectItem key={d} value={String(d)}>
-								Últimos {d} dias
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-				{pendentes.length ? (
-					<fetcherTodos.Form method='post'>
-						<input type='hidden' name='intent' value='cartoes' />
-						<input
-							type='hidden'
-							name='itens'
-							value={JSON.stringify(pendentes.map((p) => ({ stoneCode: p.stoneCode, dia: p.dia })))}
-						/>
-						<Button type='submit' disabled={fetcherTodos.state !== "idle"}>
-							Confirmar {pendentes.length} {pendentes.length === 1 ? "depósito" : "depósitos"} (
-							{formatCurrencyBRL(pendentes.reduce((s, p) => s + p.valor, 0))})
-						</Button>
-					</fetcherTodos.Form>
-				) : null}
-				{diasStone > 0 ? (
-					<fetcherSync.Form method='post'>
-						<input type='hidden' name='intent' value='sincronizar' />
-						<Button variant='outline' type='submit' disabled={fetcherSync.state !== "idle"}>
-							{fetcherSync.state !== "idle"
-								? "Baixando da Stone…"
-								: `Baixar ${diasStone} ${diasStone === 1 ? "dia" : "dias"} da Stone`}
-						</Button>
-					</fetcherSync.Form>
-				) : null}
-			</div>
-
-			<h2 className='text-lg font-semibold'>Cartões (Stone)</h2>
-			<p className='text-sm text-muted-foreground'>
-				Cada linha é o que a Stone depositou no banco naquele dia, por máquina. Confirmar lança uma receita de
-				cartão na loja onde a máquina fica, com o valor depositado. Arquivos baixados até:{" "}
-				{status
-					.map((s) => `${s.loja} ${s.ultimoDia ? rotuloDia(s.ultimoDia) : s.temChave ? "nenhum" : "sem chave"}`)
-					.join(" · ")}
-				.
-			</p>
-			{fetcherTodos.data?.erro || fetcherSync.data?.erro ? (
-				<p className='text-sm text-red-600'>{fetcherTodos.data?.erro || fetcherSync.data?.erro}</p>
-			) : null}
-
-			<ConferenciaCartoes conferencia={conferencia} />
-
-			<div className='rounded-md border'>
-				<Table>
-					<TableHeader>
-						<TableRow>
-							<TableHead>Dia</TableHead>
-							<TableHead>Loja</TableHead>
-							<TableHead>Depositado em</TableHead>
-							<TableHead className='text-right'>Valor</TableHead>
-							<TableHead>Receita</TableHead>
-						</TableRow>
-					</TableHeader>
-					<TableBody>
-						{cartoes.length === 0 ? (
-							<TableRow>
-								<TableCell colSpan={5} className='py-6 text-center text-muted-foreground'>
-									Nenhum depósito da Stone no período.
-								</TableCell>
-							</TableRow>
-						) : null}
-						{cartoes.map((d) => {
-							const confere = Math.abs(d.totalDigitado - d.totalStone) < 0.01;
-							return (
-								<Fragment key={d.dia}>
-									{d.maquinas.map((m, i) => (
-										<TableRow key={m.stoneCode}>
-											<TableCell>{i === 0 ? rotuloDia(d.dia) : null}</TableCell>
-											<TableCell>
-												{m.loja}
-												<span className='text-muted-foreground'> · máquina {m.titular}</span>
-											</TableCell>
-											<TableCell className='text-sm text-muted-foreground'>
-												{rotuloConta(m)}
-												{m.depositos.length > 1 ? (
-													// Um valor por depósito, como cada linha aparece no extrato do Bradesco.
-													<span className='mt-0.5 flex flex-wrap gap-x-3 font-mono text-xs tabular-nums'>
-														{m.depositos.map((dep, j) => (
-															<span key={dep.id ?? j}>{formatCurrencyBRL(dep.valor)}</span>
-														))}
-													</span>
-												) : null}
-											</TableCell>
-											<TableCell className='text-right font-mono tabular-nums'>
-												{formatCurrencyBRL(m.valor)}
-												{Math.abs(m.previsto - m.valor) >= 0.05 ? (
-													<span className='block text-xs text-amber-600' title='Soma das parcelas que a Stone previu pagar nesse dia'>
-														previsto {formatCurrencyBRL(m.previsto)}
-													</span>
-												) : null}
-											</TableCell>
-											<TableCell>
-												<StatusCartao maquina={m} dia={d.dia} />
-											</TableCell>
-										</TableRow>
-									))}
-									<TableRow className='hover:bg-transparent'>
-										<TableCell />
-										<TableCell colSpan={4} className='bg-muted/20 py-1.5'>
-											<div className='flex flex-col gap-0.5 text-sm'>
-												{totaisPorConta(d.maquinas).map((c) => (
-													<div key={c.rotulo} className='flex flex-wrap items-baseline gap-x-2'>
-														<span className='text-muted-foreground'>Total na conta</span>
-														<span>
-															{c.rotulo} ({[...c.titulares].join(" / ")})
-														</span>
-														<span className='font-mono font-medium tabular-nums'>{formatCurrencyBRL(c.valor)}</span>
-														{c.lojas.size > 1 ? (
-															<span className='text-xs text-muted-foreground'>← {[...c.lojas].join(" + ")}</span>
-														) : null}
-													</div>
-												))}
-											</div>
-										</TableCell>
-									</TableRow>
-									{d.totalDigitado > 0 ? (
-										<TableRow className='hover:bg-transparent'>
-											<TableCell />
-											<TableCell colSpan={2} className='text-sm text-muted-foreground'>
-												Digitado à mão no dia (todas as lojas): {formatCurrencyBRL(d.totalDigitado)} · Stone:{" "}
-												{formatCurrencyBRL(d.totalStone)}
-											</TableCell>
-											<TableCell />
-											<TableCell>
-												{confere ? (
-													<Badge variant='secondary'>confere</Badge>
-												) : (
-													<span className='text-sm text-amber-600'>
-														diferença {formatCurrencyBRL(d.totalDigitado - d.totalStone)}
-													</span>
-												)}
-											</TableCell>
-										</TableRow>
-									) : null}
-								</Fragment>
-							);
-						})}
-					</TableBody>
-				</Table>
-			</div>
-
-			<SecaoPix dias={pix.dias} erros={pix.erros} conferencia={conferenciaPix} />
-		</div>
-	);
-}
-
-const NOME_TIPO: Record<string, string> = { debito: "débito", credito: "crédito", "pre-pago": "pré-pago" };
 
 /** Diferença de centavos é arredondamento: não conta como divergência. */
 const TOLERANCIA = 0.05;
 
-function ConferenciaCartoes({ conferencia }: { conferencia: ConferenciaCartao }) {
-	const { atrasadas, vendas } = conferencia;
-	const divergentes = vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA);
-	const totalAtrasado = atrasadas.reduce((s, p) => s + p.liquido, 0);
-	const [verTodos, setVerTodos] = useState(false);
-	const linhas = verTodos ? vendas : divergentes;
+const NOME_TIPO: Record<string, string> = { debito: "débito", credito: "crédito", "pre-pago": "pré-pago" };
+const NOME_CONTA_INTER: Record<string, string> = { MATRIZ: "Matriz", NRT: "NRT", SDS: "SDS" };
+
+const COR_LOJA: Record<string, string> = {
+	QI: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
+	QNE: "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300",
+	NRT: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300",
+	SDS: "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300",
+};
+
+function Loja({ loja }: { loja: string }) {
+	return (
+		<span className={cn("inline-flex h-6 items-center rounded-md border px-2 text-xs font-semibold", COR_LOJA[loja] ?? "bg-muted")}>
+			{loja}
+		</span>
+	);
+}
+
+function Valor({ valor, className }: { valor: number; className?: string }) {
+	return <span className={cn("font-mono tabular-nums", className)}>{formatCurrencyBRL(valor)}</span>;
+}
+
+function Lancada({ children = "lançada" }: { children?: React.ReactNode }) {
+	return (
+		<span className='inline-flex items-center gap-1 text-sm font-medium text-emerald-700 dark:text-emerald-400'>
+			<Check className='size-4' />
+			{children}
+		</span>
+	);
+}
+
+function Erro({ children }: { children: React.ReactNode }) {
+	return <p className='rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700'>{children}</p>;
+}
+
+/** Cartão de conferência: verde quando está tudo certo, âmbar com os detalhes quando não. */
+function Alerta({
+	ok,
+	titulo,
+	resumo,
+	children,
+}: {
+	ok: boolean;
+	titulo: string;
+	resumo: React.ReactNode;
+	children?: React.ReactNode;
+}) {
+	const [aberto, setAberto] = useState(false);
+	return (
+		<div
+			className={cn(
+				"rounded-xl border p-4",
+				ok
+					? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/20"
+					: "border-amber-200 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/20",
+			)}>
+			<div className='flex items-start gap-3'>
+				{ok ? (
+					<CircleCheck className='mt-0.5 size-5 shrink-0 text-emerald-600' />
+				) : (
+					<TriangleAlert className='mt-0.5 size-5 shrink-0 text-amber-600' />
+				)}
+				<div className='min-w-0 flex-1'>
+					<p className='font-medium'>{titulo}</p>
+					<div className='text-sm text-muted-foreground'>{resumo}</div>
+				</div>
+				{children ? (
+					<Button size='sm' variant='outline' className='shrink-0 bg-background' onClick={() => setAberto((v) => !v)}>
+						{aberto ? "Esconder" : "Ver detalhes"}
+					</Button>
+				) : null}
+			</div>
+			{aberto && children ? <div className='mt-3 rounded-lg border bg-background p-2'>{children}</div> : null}
+		</div>
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Página
+// ---------------------------------------------------------------------------
+
+type Aba = "cartoes" | "pix";
+
+export default function Conciliacao({ loaderData }: Route.ComponentProps) {
+	const { dias, status, cartoes, pix, conferencia, conferenciaPix } = loaderData;
+	const [searchParams, setSearchParams] = useSearchParams();
+	const fetcherSync = useFetcher<typeof action>();
+	// A aba fica só no navegador: trocar não recarrega a página (nem relê o extrato do Inter).
+	const [aba, setAba] = useState<Aba>(() => (searchParams.get("aba") === "pix" ? "pix" : "cartoes"));
+	function trocarAba(nova: Aba) {
+		setAba(nova);
+		const url = new URL(window.location.href);
+		if (nova === "pix") url.searchParams.set("aba", "pix");
+		else url.searchParams.delete("aba");
+		window.history.replaceState(window.history.state, "", url);
+	}
+
+	const diasStone = status.reduce((s, m) => s + m.pendentes, 0);
+	const pendentesCartao = cartoes.reduce((s, d) => s + d.maquinas.filter((m) => m.status === "pendente").length, 0);
+	const alertasCartao =
+		conferencia.atrasadas.length + conferencia.vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA).length;
+	const pendentesPix = pix.dias.filter((d) => d.status === "pendente").length;
+	const alertasPix = conferenciaPix.naoEncontrados.length + conferenciaPix.cobrancas.length;
+
+	function mudar(param: string, valor: string, padrao: string) {
+		const params = new URLSearchParams(searchParams);
+		if (valor === padrao) params.delete(param);
+		else params.set(param, valor);
+		setSearchParams(params, { preventScrollReset: true });
+	}
 
 	return (
-		<div className='grid gap-4 lg:grid-cols-2'>
-			<div className='rounded-md border p-4'>
-				<h3 className='font-semibold'>Previsto x depositado</h3>
-				{atrasadas.length === 0 ? (
-					<p className='mt-1 text-sm text-emerald-700'>
-						Tudo o que a Stone previu pagar até o último arquivo baixado foi depositado.
-					</p>
-				) : (
-					<>
-						<p className='mt-1 text-sm text-amber-700'>
-							{atrasadas.length} {atrasadas.length === 1 ? "parcela prevista não foi paga" : "parcelas previstas não foram pagas"}:{" "}
-							<span className='font-mono font-medium tabular-nums'>{formatCurrencyBRL(totalAtrasado)}</span>. Confira
-							no portal da Stone se houve cancelamento, chargeback ou retenção.
-						</p>
-						<Table className='mt-2'>
-							<TableHeader>
-								<TableRow>
-									<TableHead>Previsto</TableHead>
-									<TableHead>Loja</TableHead>
-									<TableHead>Venda</TableHead>
-									<TableHead className='text-right'>Líquido</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{atrasadas.map((p, i) => (
-									<TableRow key={`${p.stoneCode}-${p.previstaEm}-${i}`}>
-										<TableCell>
-											{rotuloDia(p.previstaEm)}
-											<span className='block text-xs text-amber-600'>
-												{p.diasAtraso} {p.diasAtraso === 1 ? "dia" : "dias"} de atraso
-											</span>
-										</TableCell>
-										<TableCell>{p.loja}</TableCell>
-										<TableCell className='text-sm text-muted-foreground'>
-											{p.vendaEm ? rotuloDia(p.vendaEm) : "?"} · {p.tipo ? NOME_TIPO[p.tipo] ?? p.tipo : "cartão"}
-											{p.parcelas && p.parcelas > 1 ? ` · parcela ${p.parcela}/${p.parcelas}` : ""} · bruto{" "}
-											{formatCurrencyBRL(p.bruto)}
-										</TableCell>
-										<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(p.liquido)}</TableCell>
-									</TableRow>
-								))}
-							</TableBody>
-						</Table>
-					</>
-				)}
+		<div className='container mx-auto flex max-w-6xl flex-col gap-6 pb-12'>
+			<header className='flex flex-wrap items-end justify-between gap-4'>
+				<div>
+					<h1 className='text-2xl font-bold tracking-tight'>Conciliação</h1>
+					<p className='text-sm text-muted-foreground'>Confira o que entrou nos bancos e lance as receitas.</p>
+				</div>
+				<div className='flex flex-wrap items-center gap-2'>
+					{diasStone > 0 ? (
+						<fetcherSync.Form method='post'>
+							<input type='hidden' name='intent' value='sincronizar' />
+							<Button variant='outline' type='submit' disabled={fetcherSync.state !== "idle"}>
+								<RefreshCw className={cn("size-4", fetcherSync.state !== "idle" && "animate-spin")} />
+								{fetcherSync.state !== "idle"
+									? "Baixando da Stone…"
+									: `Baixar ${diasStone} ${diasStone === 1 ? "arquivo" : "arquivos"} da Stone`}
+							</Button>
+						</fetcherSync.Form>
+					) : null}
+					<Select value={String(dias)} onValueChange={(v) => mudar("dias", v, "15")}>
+						<SelectTrigger className='w-[160px]'>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{OPCOES_DIAS.map((d) => (
+								<SelectItem key={d} value={String(d)}>
+									Últimos {d} dias
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
+			</header>
+			{fetcherSync.data?.erro ? <Erro>{fetcherSync.data.erro}</Erro> : null}
+
+			<nav className='flex w-full gap-1 rounded-xl border bg-muted/50 p-1 sm:w-fit'>
+				<BotaoAba ativa={aba === "cartoes"} onClick={() => trocarAba("cartoes")} icone={<CreditCard className='size-4' />}
+					rotulo='Cartões' sub='Stone → Bradesco' pendentes={pendentesCartao} alertas={alertasCartao} />
+				<BotaoAba ativa={aba === "pix"} onClick={() => trocarAba("pix")} icone={<QrCode className='size-4' />}
+					rotulo='Pix e boletos' sub='Inter' pendentes={pendentesPix} alertas={alertasPix} />
+			</nav>
+
+			{aba === "cartoes" ? (
+				<AbaCartoes cartoes={cartoes} status={status} conferencia={conferencia} />
+			) : (
+				<AbaPix dias={pix.dias} erros={pix.erros} conferencia={conferenciaPix} />
+			)}
+		</div>
+	);
+}
+
+function BotaoAba({
+	ativa,
+	onClick,
+	icone,
+	rotulo,
+	sub,
+	pendentes,
+	alertas,
+}: {
+	ativa: boolean;
+	onClick: () => void;
+	icone: React.ReactNode;
+	rotulo: string;
+	sub: string;
+	pendentes: number;
+	alertas: number;
+}) {
+	return (
+		<button
+			type='button'
+			onClick={onClick}
+			className={cn(
+				"flex flex-1 items-center gap-3 rounded-lg px-4 py-2 text-left transition-colors sm:flex-none",
+				ativa ? "bg-background shadow-sm" : "text-muted-foreground hover:bg-background/60",
+			)}>
+			{icone}
+			<span className='flex flex-col leading-tight'>
+				<span className='font-medium text-foreground'>{rotulo}</span>
+				<span className='text-xs text-muted-foreground'>{sub}</span>
+			</span>
+			<span className='ml-1 flex gap-1'>
+				{pendentes ? (
+					<span className='rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground' title='A confirmar'>
+						{pendentes}
+					</span>
+				) : null}
+				{alertas ? (
+					<span className='rounded-full bg-amber-500 px-2 py-0.5 text-xs font-medium text-white' title='Divergências'>
+						{alertas}
+					</span>
+				) : null}
+			</span>
+		</button>
+	);
+}
+
+/** Botão que confirma vários itens de uma vez (dia inteiro ou tudo). */
+function ConfirmarVarios({
+	intent,
+	itens,
+	rotulo,
+	variant = "default",
+}: {
+	intent: "cartoes" | "pixs";
+	itens: unknown[];
+	rotulo: string;
+	variant?: "default" | "outline";
+}) {
+	const fetcher = useFetcher<typeof action>();
+	return (
+		<fetcher.Form method='post' className='flex items-center gap-2'>
+			<input type='hidden' name='intent' value={intent} />
+			<input type='hidden' name='itens' value={JSON.stringify(itens)} />
+			<Button type='submit' variant={variant} disabled={fetcher.state !== "idle"}>
+				{fetcher.state !== "idle" ? "Lançando…" : rotulo}
+			</Button>
+			{fetcher.data?.erro ? <span className='text-xs text-red-600'>{fetcher.data.erro}</span> : null}
+		</fetcher.Form>
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Cartões
+// ---------------------------------------------------------------------------
+
+type ContaDoDia = {
+	chave: string;
+	banco: string;
+	agencia: string;
+	conta: string;
+	titulares: string[];
+	valor: number;
+	depositos: number;
+	maquinas: { maquina: DepositoMaquina; depositos: DepositoMaquina["depositos"]; valor: number }[];
+};
+
+/** Os depósitos do dia agrupados por conta bancária, como aparecem no extrato de cada conta. */
+function contasDoDia(maquinas: DepositoMaquina[]): ContaDoDia[] {
+	const porConta = new Map<string, ContaDoDia>();
+	for (const m of maquinas) {
+		const porContaDaMaquina = new Map<string, DepositoMaquina["depositos"]>();
+		for (const dep of m.depositos) {
+			const chave = `${dep.banco}|${dep.agencia}|${dep.conta}`;
+			porContaDaMaquina.set(chave, [...(porContaDaMaquina.get(chave) ?? []), dep]);
+		}
+		for (const [chave, depositos] of porContaDaMaquina) {
+			const d0 = depositos[0];
+			const c = porConta.get(chave) ?? {
+				chave,
+				banco: d0.banco === "237" ? "Bradesco" : `Banco ${d0.banco ?? "?"}`,
+				agencia: d0.agencia ?? "?",
+				conta: d0.conta ?? "?",
+				titulares: [],
+				valor: 0,
+				depositos: 0,
+				maquinas: [],
+			};
+			const titular = m.titular.replace(/ filial$/, "");
+			if (!c.titulares.includes(titular)) c.titulares.push(titular);
+			const valor = depositos.reduce((s, d) => s + d.valor, 0);
+			c.valor += valor;
+			c.depositos += depositos.length;
+			c.maquinas.push({ maquina: m, depositos, valor });
+			porConta.set(chave, c);
+		}
+	}
+	return [...porConta.values()].sort((a, b) => a.conta.localeCompare(b.conta));
+}
+
+function AbaCartoes({
+	cartoes,
+	status,
+	conferencia,
+}: {
+	cartoes: DiaCartao[];
+	status: StatusMaquinaStone[];
+	conferencia: ConferenciaCartao;
+}) {
+	const pendentes = cartoes.flatMap((d) =>
+		d.maquinas.filter((m) => m.status === "pendente").map((m) => ({ stoneCode: m.stoneCode, dia: d.dia, valor: m.valor })),
+	);
+	return (
+		<div className='flex flex-col gap-6'>
+			<div className='flex flex-wrap items-center justify-between gap-3'>
+				<p className='max-w-3xl text-sm text-muted-foreground'>
+					O que a Stone depositou em cada conta do Bradesco, dia a dia. Confirmar lança a receita de cartão na loja
+					onde a máquina fica. Arquivos da Stone até{" "}
+					{status.map((s) => `${s.loja} ${s.ultimoDia ? rotuloDia(s.ultimoDia) : s.temChave ? "nenhum" : "sem chave"}`).join(" · ")}.
+				</p>
+				{pendentes.length ? (
+					<ConfirmarVarios
+						intent='cartoes'
+						itens={pendentes.map(({ stoneCode, dia }) => ({ stoneCode, dia }))}
+						rotulo={`Confirmar todos (${pendentes.length}) · ${formatCurrencyBRL(pendentes.reduce((s, p) => s + p.valor, 0))}`}
+					/>
+				) : null}
 			</div>
 
-			<div className='rounded-md border p-4'>
-				<div className='flex flex-wrap items-center gap-2'>
-					<h3 className='font-semibold'>Vendas no cartão: PDV x maquininha</h3>
-					{vendas.length ? (
-						<Button size='sm' variant='ghost' className='ml-auto h-7' onClick={() => setVerTodos((v) => !v)}>
-							{verTodos ? "Só as diferenças" : "Ver todos os dias"}
-						</Button>
-					) : null}
+			<ConferenciaCartoes conferencia={conferencia} />
+
+			{cartoes.length === 0 ? (
+				<p className='rounded-xl border border-dashed py-10 text-center text-muted-foreground'>
+					Nenhum depósito da Stone no período.
+				</p>
+			) : (
+				cartoes.map((d) => <DiaDeCartao key={d.dia} dia={d} />)
+			)}
+		</div>
+	);
+}
+
+function DiaDeCartao({ dia: d }: { dia: DiaCartao }) {
+	const contas = contasDoDia(d.maquinas);
+	const pendentes = d.maquinas.filter((m) => m.status === "pendente");
+	const confereDigitado = Math.abs(d.totalDigitado - d.totalStone) < 0.01;
+	return (
+		<section className='overflow-hidden rounded-xl border bg-card shadow-sm'>
+			<header className='flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 px-5 py-3'>
+				<h2 className='text-lg font-semibold'>{rotuloDiaLongo(d.dia)}</h2>
+				<div className='flex items-center gap-5'>
+					<div className='text-right'>
+						<div className='text-xs text-muted-foreground'>Depositado no dia</div>
+						<Valor valor={d.totalStone} className='text-lg font-semibold' />
+					</div>
+					{pendentes.length ? (
+						<ConfirmarVarios
+							intent='cartoes'
+							itens={pendentes.map((m) => ({ stoneCode: m.stoneCode, dia: d.dia }))}
+							rotulo={pendentes.length === d.maquinas.length ? "Confirmar o dia" : `Confirmar ${pendentes.length} restantes`}
+						/>
+					) : (
+						<Lancada>tudo lançado</Lancada>
+					)}
 				</div>
-				{divergentes.length === 0 && !verTodos ? (
-					<p className='mt-1 text-sm text-emerald-700'>
-						{vendas.length
-							? "Em todos os dias e lojas, o cartão do PDV bate com o que a maquininha da loja passou."
-							: "Ainda não há dias baixados da Stone no período."}
-					</p>
-				) : (
-					<>
-						<p className='mt-1 text-sm text-muted-foreground'>
-							Diferença positiva: o PDV registrou cartão que não passou na maquininha da loja. Negativa: passou na
-							maquininha sem venda de cartão no PDV (lançada em outra forma, ou a venda ficou no dia seguinte).
-						</p>
-						<Table className='mt-2'>
-							<TableHeader>
-								<TableRow>
-									<TableHead>Dia</TableHead>
-									<TableHead>Loja</TableHead>
-									<TableHead className='text-right'>PDV</TableHead>
-									<TableHead className='text-right'>Maquininha</TableHead>
-									<TableHead className='text-right'>Diferença</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{linhas.map((v) => {
-									const difere = Math.abs(v.diferenca) >= TOLERANCIA;
-									return (
-										<TableRow key={`${v.dia}-${v.loja}`}>
-											<TableCell>{rotuloDia(v.dia)}</TableCell>
-											<TableCell>{v.loja}</TableCell>
-											<TableCell className='text-right font-mono tabular-nums'>
-												{formatCurrencyBRL(v.pdv)}
-												<span className='block text-xs text-muted-foreground'>{v.pdvVendas} vendas</span>
-											</TableCell>
-											<TableCell className='text-right font-mono tabular-nums'>
-												{formatCurrencyBRL(v.stone)}
-												<span className='block text-xs text-muted-foreground'>{v.stoneVendas} vendas</span>
-											</TableCell>
-											<TableCell
-												className={`text-right font-mono tabular-nums ${difere ? "text-amber-600" : "text-muted-foreground"}`}>
-												{difere ? formatCurrencyBRL(v.diferenca) : "confere"}
-											</TableCell>
-										</TableRow>
-									);
-								})}
-							</TableBody>
-						</Table>
-					</>
-				)}
+			</header>
+			<div className='grid gap-4 p-4 md:grid-cols-2 xl:grid-cols-3'>
+				{contas.map((c) => (
+					<ContaBancaria key={c.chave} conta={c} dia={d.dia} />
+				))}
+			</div>
+			{d.totalDigitado > 0 ? (
+				<footer className='flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-5 py-2 text-sm'>
+					<span className='text-muted-foreground'>
+						Digitado à mão no dia: <Valor valor={d.totalDigitado} className='text-foreground' />
+					</span>
+					{confereDigitado ? (
+						<Lancada>confere com a Stone</Lancada>
+					) : (
+						<span className='text-amber-700'>
+							diferença <Valor valor={d.totalDigitado - d.totalStone} />
+						</span>
+					)}
+				</footer>
+			) : null}
+		</section>
+	);
+}
+
+function ContaBancaria({ conta: c, dia }: { conta: ContaDoDia; dia: string }) {
+	return (
+		<div className='flex flex-col rounded-lg border'>
+			<div className='flex items-start justify-between gap-3 border-b bg-muted/20 px-4 py-3'>
+				<div className='min-w-0'>
+					<div className='flex items-center gap-1.5 font-medium'>
+						<Landmark className='size-4 text-muted-foreground' />
+						{c.banco} · {c.titulares.join(" / ")}
+					</div>
+					<div className='mt-0.5 font-mono text-xs text-muted-foreground'>
+						Ag {c.agencia} · CC {c.conta}
+					</div>
+				</div>
+				<div className='text-right'>
+					<Valor valor={c.valor} className='text-xl font-semibold' />
+					<div className='text-xs text-muted-foreground'>
+						{c.depositos} {c.depositos === 1 ? "depósito" : "depósitos"}
+					</div>
+				</div>
+			</div>
+			<div className='divide-y'>
+				{c.maquinas.map(({ maquina: m, depositos, valor }) => (
+					<div key={m.stoneCode} className='px-4 py-3'>
+						<div className='mb-2 flex items-center justify-between gap-2'>
+							<div className='flex items-center gap-2'>
+								<Loja loja={m.loja} />
+								<span className='text-xs text-muted-foreground'>máquina {m.titular}</span>
+							</div>
+							<StatusCartao maquina={m} dia={dia} />
+						</div>
+						<ol className='flex flex-col'>
+							{depositos.map((dep, j) => (
+								<li
+									key={dep.id ?? j}
+									className='flex items-center justify-between rounded-md px-2 py-1 even:bg-muted/40'>
+									<span className='text-xs text-muted-foreground'>{j + 1}º depósito</span>
+									<Valor valor={dep.valor} className='text-[15px]' />
+								</li>
+							))}
+						</ol>
+						{c.maquinas.length > 1 || depositos.length > 1 ? (
+							<div className='mt-1 flex items-center justify-between border-t border-dashed px-2 pt-1.5 text-sm'>
+								<span className='text-muted-foreground'>Total {m.loja}</span>
+								<Valor valor={valor} className='font-semibold' />
+							</div>
+						) : null}
+						{Math.abs(m.previsto - m.valor) >= TOLERANCIA ? (
+							<p className='mt-1 px-2 text-xs text-amber-700' title='Soma das parcelas que a Stone previu pagar nesse dia'>
+								A Stone previa <Valor valor={m.previsto} /> para este dia.
+							</p>
+						) : null}
+					</div>
+				))}
 			</div>
 		</div>
 	);
@@ -450,219 +584,203 @@ function StatusCartao({ maquina, dia }: { maquina: DepositoMaquina; dia: string 
 		const difere = maquina.valorLancado != null && Math.abs(maquina.valorLancado - maquina.valor) >= 0.01;
 		return difere ? (
 			<span className='inline-flex items-center gap-2'>
-				<Badge variant='outline'>lançada {formatCurrencyBRL(maquina.valorLancado ?? 0)}</Badge>
+				<span className='text-xs text-amber-700'>
+					lançada <Valor valor={maquina.valorLancado ?? 0} />
+				</span>
 				{form("Atualizar", "outline")}
 			</span>
 		) : (
-			<Badge variant='secondary'>lançada</Badge>
+			<Lancada />
 		);
 	}
 	if (maquina.status === "manual") return <Badge variant='secondary'>já digitada</Badge>;
 	return form("Confirmar", "default");
 }
 
-const NOME_CONTA_INTER: Record<string, string> = { MATRIZ: "Matriz", NRT: "NRT", SDS: "SDS" };
-
-function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix }) {
-	const { resumo, naoEncontrados, cobrancas } = conferencia;
-	const totalCobrancas = cobrancas.reduce((s, c) => s + c.valor, 0);
+function ConferenciaCartoes({ conferencia }: { conferencia: ConferenciaCartao }) {
+	const { atrasadas, vendas } = conferencia;
+	const divergentes = vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA);
+	const totalAtrasado = atrasadas.reduce((s, p) => s + p.liquido, 0);
 
 	return (
-		<div className='grid gap-4 lg:grid-cols-2'>
-			<div className='rounded-md border p-4'>
-				<h3 className='font-semibold'>Pix do PDV x extrato</h3>
-				<p className='mt-1 text-sm text-muted-foreground'>
-					Cada pix registrado no PDV tem que estar no extrato da conta da loja: o do QR pelo código da cobrança; o
-					antecipado pelo valor, de até {DIAS_ANTES_PIX_ANTECIPADO} dias antes da venda a um dia depois.
-				</p>
-				<div className='mt-2 flex flex-col gap-0.5 text-sm'>
-					{resumo.map((r) => (
-						<div key={r.conta} className='flex flex-wrap gap-x-3'>
-							<span className='w-36 font-medium'>
-								Inter {NOME_CONTA_INTER[r.conta] ?? r.conta}{" "}
-								<span className='font-normal text-muted-foreground'>({r.lojas.join(" + ")})</span>
-							</span>
-							<span className={r.qr.achados < r.qr.total ? "text-amber-700" : "text-muted-foreground"}>
-								QR {r.qr.achados}/{r.qr.total}
-							</span>
-							<span className={r.antecipado.achados < r.antecipado.total ? "text-amber-700" : "text-muted-foreground"}>
-								antecipado {r.antecipado.achados}/{r.antecipado.total}
-							</span>
-						</div>
-					))}
-				</div>
-				{naoEncontrados.length === 0 ? (
-					<p className='mt-2 text-sm text-emerald-700'>Todos os pix do PDV no período estão no extrato.</p>
-				) : (
-					<Table className='mt-2'>
+		<div className='grid items-start gap-4 lg:grid-cols-2'>
+			<Alerta
+				ok={atrasadas.length === 0}
+				titulo='Previsto x depositado'
+				resumo={
+					atrasadas.length === 0 ? (
+						"Tudo o que a Stone previu pagar até o último arquivo baixado foi depositado."
+					) : (
+						<>
+							{atrasadas.length} {atrasadas.length === 1 ? "parcela prevista não foi paga" : "parcelas previstas não foram pagas"}:{" "}
+							<Valor valor={totalAtrasado} className='font-medium text-foreground' />. Confira no portal da Stone.
+						</>
+					)
+				}>
+				{atrasadas.length ? (
+					<Table>
 						<TableHeader>
 							<TableRow>
-								<TableHead>Venda</TableHead>
+								<TableHead>Previsto</TableHead>
 								<TableHead>Loja</TableHead>
-								<TableHead>Pix</TableHead>
-								<TableHead className='text-right'>Valor</TableHead>
+								<TableHead>Venda</TableHead>
+								<TableHead className='text-right'>Líquido</TableHead>
 							</TableRow>
 						</TableHeader>
 						<TableBody>
-							{naoEncontrados.map((p, i) => (
-								<TableRow key={`${p.loja}-${p.vendaNumero}-${p.forma}-${i}`}>
+							{atrasadas.map((p, i) => (
+								<TableRow key={`${p.stoneCode}-${p.previstaEm}-${i}`}>
 									<TableCell>
-										{rotuloDia(p.dia)} {p.hora}
-										{p.vendaNumero != null ? <span className='block text-xs text-muted-foreground'>venda #{p.vendaNumero}</span> : null}
+										{rotuloDia(p.previstaEm)}
+										<span className='block text-xs text-amber-700'>
+											{p.diasAtraso} {p.diasAtraso === 1 ? "dia" : "dias"} de atraso
+										</span>
 									</TableCell>
-									<TableCell>{p.loja}</TableCell>
-									<TableCell className='text-sm'>
-										{p.forma === "qr" ? "QR do PDV" : "antecipado"}
-										{p.pagador ? <span className='block text-xs text-muted-foreground'>de {p.pagador}</span> : null}
-										{p.conferidoNoPdv ? (
-											<Badge variant='outline' className='mt-0.5'>
-												conferido no PDV
-											</Badge>
-										) : null}
+									<TableCell>
+										<Loja loja={p.loja} />
 									</TableCell>
-									<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(p.valor)}</TableCell>
+									<TableCell className='text-sm text-muted-foreground'>
+										{p.vendaEm ? rotuloDia(p.vendaEm) : "?"} · {p.tipo ? NOME_TIPO[p.tipo] ?? p.tipo : "cartão"}
+										{p.parcelas && p.parcelas > 1 ? ` · parcela ${p.parcela}/${p.parcelas}` : ""}
+									</TableCell>
+									<TableCell className='text-right'>
+										<Valor valor={p.liquido} />
+									</TableCell>
 								</TableRow>
 							))}
 						</TableBody>
 					</Table>
-				)}
-				{naoEncontrados.length ? (
-					<p className='mt-2 text-xs text-muted-foreground'>
-						Antecipado não encontrado: o cliente pode ter pago em outra conta, em partes, ou um valor diferente do da
-						venda. Confira no extrato.
-					</p>
 				) : null}
-			</div>
+			</Alerta>
 
-			<div className='rounded-md border p-4'>
-				<h3 className='font-semibold'>Boletos e cobranças vencidos</h3>
-				{cobrancas.length === 0 ? (
-					<p className='mt-1 text-sm text-emerald-700'>Nenhum boleto ou cobrança do PDV vencido sem pagamento.</p>
-				) : (
+			<Alerta
+				ok={divergentes.length === 0}
+				titulo='Vendas no cartão: PDV x maquininha'
+				resumo={
+					!vendas.length
+						? "Ainda não há dias baixados da Stone no período."
+						: divergentes.length === 0
+							? "Em todos os dias, o cartão do PDV bate com o que a maquininha de cada loja passou."
+							: `${divergentes.length} ${divergentes.length === 1 ? "dia com diferença" : "dias com diferença"} entre o PDV e a maquininha.`
+				}>
+				{divergentes.length ? (
 					<>
-						<p className='mt-1 text-sm text-amber-700'>
-							{cobrancas.length} {cobrancas.length === 1 ? "cobrança vencida" : "cobranças vencidas"} sem pagamento:{" "}
-							<span className='font-mono font-medium tabular-nums'>{formatCurrencyBRL(totalCobrancas)}</span>.
-						</p>
-						<Table className='mt-2'>
+						<Table>
 							<TableHeader>
 								<TableRow>
-									<TableHead>Vencimento</TableHead>
-									<TableHead>Cliente</TableHead>
-									<TableHead>Situação</TableHead>
-									<TableHead className='text-right'>Valor</TableHead>
+									<TableHead>Dia</TableHead>
+									<TableHead>Loja</TableHead>
+									<TableHead className='text-right'>PDV</TableHead>
+									<TableHead className='text-right'>Maquininha</TableHead>
+									<TableHead className='text-right'>Diferença</TableHead>
 								</TableRow>
 							</TableHeader>
 							<TableBody>
-								{cobrancas.map((c, i) => (
-									<TableRow key={`${c.loja}-${c.vendaNumero}-${c.parcela}-${i}`}>
-										<TableCell>{rotuloDia(c.vencimento)}</TableCell>
-										<TableCell className='text-sm'>
-											{c.cliente ?? "Cliente"}
-											<span className='block text-xs text-muted-foreground'>
-												{c.loja} · {c.tipo}
-												{c.vendaNumero != null ? ` · venda #${c.vendaNumero}` : ""}
-												{c.parcelas > 1 ? ` · parcela ${c.parcela}/${c.parcelas}` : ""}
-											</span>
-										</TableCell>
+								{divergentes.map((v) => (
+									<TableRow key={`${v.dia}-${v.loja}`}>
+										<TableCell>{rotuloDia(v.dia)}</TableCell>
 										<TableCell>
-											<Badge variant='outline' className={c.situacao === "EXPIRADO" ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700"}>
-												{c.situacao === "EXPIRADO" ? "expirado" : "atrasado"}
-											</Badge>
+											<Loja loja={v.loja} />
 										</TableCell>
-										<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(c.valor)}</TableCell>
+										<TableCell className='text-right'>
+											<Valor valor={v.pdv} />
+											<span className='block text-xs text-muted-foreground'>{v.pdvVendas} vendas</span>
+										</TableCell>
+										<TableCell className='text-right'>
+											<Valor valor={v.stone} />
+											<span className='block text-xs text-muted-foreground'>{v.stoneVendas} vendas</span>
+										</TableCell>
+										<TableCell className='text-right font-medium text-amber-700'>
+											<Valor valor={v.diferenca} />
+										</TableCell>
 									</TableRow>
 								))}
 							</TableBody>
 						</Table>
+						<p className='px-2 pt-2 text-xs text-muted-foreground'>
+							Positiva: o PDV registrou cartão que não passou na maquininha da loja. Negativa: passou na maquininha
+							sem venda de cartão no PDV (lançada em outra forma, ou a venda ficou no dia seguinte).
+						</p>
 					</>
-				)}
-			</div>
+				) : null}
+			</Alerta>
 		</div>
 	);
 }
+
+// ---------------------------------------------------------------------------
+// Pix e boletos
+// ---------------------------------------------------------------------------
 
 /** Desmarcados por padrão: os já desmarcados e, se ainda não lançado, os vindos de empresa do grupo. */
 function excluidosPadrao(d: DiaPix) {
 	return d.creditos.filter((c) => c.excluido || (d.status === "pendente" && c.proprio)).map((c) => c.id);
 }
 
-function SecaoPix({ dias, erros, conferencia }: { dias: DiaPix[]; erros: string[]; conferencia: ConferenciaPix }) {
-	const fetcherTodos = useFetcher<typeof action>();
-	const [abertos, setAbertos] = useState<Set<string>>(new Set());
+function valorPadrao(d: DiaPix) {
+	const fora = new Set(excluidosPadrao(d));
+	return d.creditos.filter((c) => !fora.has(c.id)).reduce((s, c) => s + c.valor, 0);
+}
+
+function AbaPix({ dias, erros, conferencia }: { dias: DiaPix[]; erros: string[]; conferencia: ConferenciaPix }) {
 	const pendentes = dias.filter((d) => d.status === "pendente");
-	const valorPadrao = (d: DiaPix) => {
-		const fora = new Set(excluidosPadrao(d));
-		return d.creditos.filter((c) => !fora.has(c.id)).reduce((s, c) => s + c.valor, 0);
-	};
-	function alternar(k: string) {
-		setAbertos((atual) => {
-			const novo = new Set(atual);
-			if (novo.has(k)) novo.delete(k);
-			else novo.add(k);
-			return novo;
-		});
-	}
+	const porDia = new Map<string, DiaPix[]>();
+	for (const d of dias) porDia.set(d.dia, [...(porDia.get(d.dia) ?? []), d]);
 
 	return (
-		<>
-			<div className='flex flex-wrap items-center gap-4'>
-				<h2 className='text-lg font-semibold'>Pix e boletos (Inter)</h2>
+		<div className='flex flex-col gap-6'>
+			<div className='flex flex-wrap items-center justify-between gap-3'>
+				<p className='max-w-3xl text-sm text-muted-foreground'>
+					O que entrou em cada conta do Inter (pix e boletos), até ontem. Abra a conta e desmarque o que não é venda
+					(empréstimo, aporte, transferência); o que vem de empresa do grupo já vem desmarcado. A Matriz é lançada no
+					QI.
+				</p>
 				{pendentes.length ? (
-					<fetcherTodos.Form method='post'>
-						<input type='hidden' name='intent' value='pixs' />
-						<input
-							type='hidden'
-							name='itens'
-							value={JSON.stringify(pendentes.map((d) => ({ conta: d.conta, dia: d.dia, excluir: excluidosPadrao(d) })))}
-						/>
-						<Button type='submit' disabled={fetcherTodos.state !== "idle"}>
-							Confirmar {pendentes.length} {pendentes.length === 1 ? "dia" : "dias"} de pix (
-							{formatCurrencyBRL(pendentes.reduce((s, d) => s + valorPadrao(d), 0))})
-						</Button>
-					</fetcherTodos.Form>
+					<ConfirmarVarios
+						intent='pixs'
+						itens={pendentes.map((d) => ({ conta: d.conta, dia: d.dia, excluir: excluidosPadrao(d) }))}
+						rotulo={`Confirmar todos (${pendentes.length}) · ${formatCurrencyBRL(pendentes.reduce((s, d) => s + valorPadrao(d), 0))}`}
+					/>
 				) : null}
 			</div>
-			<p className='text-sm text-muted-foreground'>
-				Cada linha é o que entrou na conta do Inter no dia (pix e boletos), até ontem. Abra o dia e desmarque o que
-				não é venda (empréstimo, aporte, transferência entre contas); o que vem de empresa do grupo já vem
-				desmarcado. Confirmar lança uma receita de pix na loja da conta (Matriz → QI).
-			</p>
-			{erros.length ? <p className='text-sm text-red-600'>{erros.join(" · ")}</p> : null}
-			{fetcherTodos.data?.erro ? <p className='text-sm text-red-600'>{fetcherTodos.data.erro}</p> : null}
+			{erros.length ? <Erro>{erros.join(" · ")}</Erro> : null}
+
 			<ConferenciaPixBoletos conferencia={conferencia} />
-			<div className='rounded-md border'>
-				<Table>
-					<TableHeader>
-						<TableRow>
-							<TableHead>Dia</TableHead>
-							<TableHead>Loja</TableHead>
-							<TableHead>Créditos</TableHead>
-							<TableHead className='text-right'>Valor</TableHead>
-							<TableHead>Receita</TableHead>
-						</TableRow>
-					</TableHeader>
-					<TableBody>
-						{dias.length === 0 ? (
-							<TableRow>
-								<TableCell colSpan={5} className='py-6 text-center text-muted-foreground'>
-									Nenhum crédito no Inter no período.
-								</TableCell>
-							</TableRow>
-						) : null}
-						{dias.map((d) => {
-							const k = `${d.conta}|${d.dia}`;
-							return <LinhaPix key={k} dia={d} aberto={abertos.has(k)} alternar={() => alternar(k)} />;
-						})}
-					</TableBody>
-				</Table>
-			</div>
-		</>
+
+			{porDia.size === 0 ? (
+				<p className='rounded-xl border border-dashed py-10 text-center text-muted-foreground'>
+					Nenhum crédito no Inter no período.
+				</p>
+			) : (
+				[...porDia].map(([dia, contas]) => {
+					const total = contas.reduce((s, c) => s + c.creditos.reduce((t, x) => t + x.valor, 0), 0);
+					return (
+						<section key={dia} className='overflow-hidden rounded-xl border bg-card shadow-sm'>
+							<header className='flex items-center justify-between gap-3 border-b bg-muted/30 px-5 py-3'>
+								<h2 className='text-lg font-semibold'>{rotuloDiaLongo(dia)}</h2>
+								<div className='text-right'>
+									<div className='text-xs text-muted-foreground'>Entrou no Inter</div>
+									<Valor valor={total} className='text-lg font-semibold' />
+								</div>
+							</header>
+							<div className='divide-y'>
+								{contas
+									.sort((a, b) => a.conta.localeCompare(b.conta))
+									.map((d) => (
+										<ContaPix key={d.conta} dia={d} />
+									))}
+							</div>
+						</section>
+					);
+				})
+			)}
+		</div>
 	);
 }
 
-function LinhaPix({ dia: d, aberto, alternar }: { dia: DiaPix; aberto: boolean; alternar: () => void }) {
+function ContaPix({ dia: d }: { dia: DiaPix }) {
 	const fetcher = useFetcher<typeof action>();
+	const [aberto, setAberto] = useState(false);
 	const [fora, setFora] = useState<Set<string>>(() => new Set(excluidosPadrao(d)));
 	const valor = d.creditos.filter((c) => !fora.has(c.id)).reduce((s, c) => s + c.valor, 0);
 	const mudou = d.status === "lancada" && Math.abs(valor - (d.valorLancado ?? 0)) >= 0.01;
@@ -691,71 +809,238 @@ function LinhaPix({ dia: d, aberto, alternar }: { dia: DiaPix; aberto: boolean; 
 	);
 
 	return (
-		<>
-			<TableRow>
-				<TableCell>{rotuloDia(d.dia)}</TableCell>
-				<TableCell>
-					{d.loja}
-					<span className='text-muted-foreground'> · Inter {d.titular}</span>
-				</TableCell>
-				<TableCell>
-					<button type='button' className='inline-flex items-center gap-1 text-sm hover:underline' onClick={alternar}>
-						{aberto ? <ChevronDown className='size-4' /> : <ChevronRight className='size-4' />}
-						{d.creditos.length} {d.creditos.length === 1 ? "crédito" : "créditos"}
-						{fora.size ? <Badge variant='outline'>{fora.size} fora</Badge> : null}
-					</button>
-				</TableCell>
-				<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(valor)}</TableCell>
-				<TableCell>
+		<div>
+			<div className='flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3'>
+				<button
+					type='button'
+					onClick={() => setAberto((v) => !v)}
+					className='flex min-w-0 flex-1 items-center gap-3 text-left'>
+					{aberto ? (
+						<ChevronDown className='size-4 shrink-0 text-muted-foreground' />
+					) : (
+						<ChevronRight className='size-4 shrink-0 text-muted-foreground' />
+					)}
+					<Loja loja={d.loja} />
+					<span className='min-w-0'>
+						<span className='block font-medium'>
+							Inter {NOME_CONTA_INTER[d.conta] ?? d.conta} · {d.titular}
+						</span>
+						<span className='block text-xs text-muted-foreground'>
+							{d.creditos.length} {d.creditos.length === 1 ? "crédito" : "créditos"}
+							{fora.size ? ` · ${fora.size} fora da receita` : ""} · {aberto ? "esconder" : "ver lista"}
+						</span>
+					</span>
+				</button>
+				<Valor valor={valor} className='text-lg font-semibold' />
+				<div className='flex w-full justify-end sm:w-auto sm:min-w-[150px]'>
 					{d.status === "lancada" ? (
 						mudou ? (
 							<span className='inline-flex items-center gap-2'>
-								<Badge variant='outline'>lançada {formatCurrencyBRL(d.valorLancado ?? 0)}</Badge>
+								<span className='text-xs text-amber-700'>
+									lançada <Valor valor={d.valorLancado ?? 0} />
+								</span>
 								{botao("Atualizar", "outline")}
 							</span>
 						) : (
-							<Badge variant='secondary'>lançada</Badge>
+							<Lancada />
 						)
 					) : d.status === "manual" ? (
-						<span className='inline-flex items-center gap-2 text-sm'>
+						<span className='inline-flex flex-col items-end text-sm'>
 							<Badge variant='secondary'>já digitada</Badge>
 							{Math.abs(d.valorDigitado - valor) >= 0.01 ? (
-								<span className='text-amber-600'>digitado {formatCurrencyBRL(d.valorDigitado)}</span>
+								<span className='text-xs text-amber-700'>
+									digitado <Valor valor={d.valorDigitado} />
+								</span>
 							) : null}
 						</span>
 					) : (
 						botao("Confirmar", "default")
 					)}
-				</TableCell>
-			</TableRow>
+				</div>
+			</div>
 			{aberto ? (
-				<TableRow className='hover:bg-transparent'>
-					<TableCell colSpan={5} className='bg-muted/20'>
-						<ul className='divide-y'>
-							{d.creditos.map((c) => (
-								<li key={c.id} className='flex items-center gap-3 py-1.5 text-sm'>
+				<ul className='mx-5 mb-4 divide-y rounded-lg border'>
+					{d.creditos.map((c) => {
+						const desmarcado = fora.has(c.id);
+						return (
+							<li key={c.id}>
+								<label
+									className={cn(
+										"flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-muted/40",
+										desmarcado && "bg-muted/30",
+										d.status === "manual" && "cursor-default",
+									)}>
 									<input
 										type='checkbox'
-										className='size-4'
-										checked={!fora.has(c.id)}
+										className='size-4 accent-primary'
+										checked={!desmarcado}
 										disabled={d.status === "manual"}
 										onChange={() => marcar(c.id)}
 									/>
-									<span className='w-12 shrink-0 font-mono text-xs text-muted-foreground tabular-nums'>
+									<span className='w-12 shrink-0 font-mono text-sm text-muted-foreground tabular-nums'>
 										{c.inclusao.slice(11, 16)}
 									</span>
-									<span className='w-28 shrink-0 text-right font-mono tabular-nums'>{formatCurrencyBRL(c.valor)}</span>
-									<Badge variant='outline'>{c.tipo === "BOLETO_COBRANCA" ? "boleto" : c.tipo.toLowerCase()}</Badge>
-									<span className={`min-w-0 flex-1 truncate ${fora.has(c.id) ? "text-muted-foreground line-through" : ""}`}>
+									<Valor
+										valor={c.valor}
+										className={cn("w-28 shrink-0 text-right text-[15px]", desmarcado && "text-muted-foreground line-through")}
+									/>
+									<Badge variant='outline' className='shrink-0'>
+										{c.tipo === "BOLETO_COBRANCA" ? "boleto" : c.tipo.toLowerCase()}
+									</Badge>
+									<span className={cn("min-w-0 flex-1 truncate text-sm", desmarcado && "text-muted-foreground")}>
 										{c.descricao || c.titulo}
 									</span>
-									{c.proprio ? <span className='text-xs text-amber-600'>empresa do grupo</span> : null}
-								</li>
-							))}
-						</ul>
-					</TableCell>
-				</TableRow>
+									{c.proprio ? (
+										<span className='shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800'>empresa do grupo</span>
+									) : null}
+								</label>
+							</li>
+						);
+					})}
+				</ul>
 			) : null}
-		</>
+		</div>
+	);
+}
+
+function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix }) {
+	const { resumo, naoEncontrados, cobrancas } = conferencia;
+	const totalCobrancas = cobrancas.reduce((s, c) => s + c.valor, 0);
+	const totalNaoEncontrado = naoEncontrados.reduce((s, p) => s + p.valor, 0);
+
+	return (
+		<div className='grid items-start gap-4 lg:grid-cols-2'>
+			<Alerta
+				ok={naoEncontrados.length === 0}
+				titulo='Pix do PDV x extrato'
+				resumo={
+					<>
+						<span className='mt-1 flex flex-col gap-0.5'>
+							{resumo.map((r) => (
+								<span key={r.conta} className='flex flex-wrap gap-x-3'>
+									<span className='w-40 text-foreground'>
+										Inter {NOME_CONTA_INTER[r.conta] ?? r.conta} ({r.lojas.join(" + ")})
+									</span>
+									<span className={r.qr.achados < r.qr.total ? "text-amber-700" : ""}>
+										QR {r.qr.achados}/{r.qr.total}
+									</span>
+									<span className={r.antecipado.achados < r.antecipado.total ? "text-amber-700" : ""}>
+										antecipado {r.antecipado.achados}/{r.antecipado.total}
+									</span>
+								</span>
+							))}
+						</span>
+						<span className='mt-1 block'>
+							{naoEncontrados.length === 0 ? (
+								"Todos os pix do PDV no período estão no extrato."
+							) : (
+								<>
+									{naoEncontrados.length} {naoEncontrados.length === 1 ? "pix não encontrado" : "pix não encontrados"}:{" "}
+									<Valor valor={totalNaoEncontrado} className='font-medium text-foreground' />.
+								</>
+							)}
+						</span>
+					</>
+				}>
+				{naoEncontrados.length ? (
+					<>
+						<Table>
+							<TableHeader>
+								<TableRow>
+									<TableHead>Venda</TableHead>
+									<TableHead>Loja</TableHead>
+									<TableHead>Pix</TableHead>
+									<TableHead className='text-right'>Valor</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{naoEncontrados.map((p, i) => (
+									<TableRow key={`${p.loja}-${p.vendaNumero}-${p.forma}-${i}`}>
+										<TableCell>
+											{rotuloDia(p.dia)} {p.hora}
+											{p.vendaNumero != null ? (
+												<span className='block text-xs text-muted-foreground'>venda #{p.vendaNumero}</span>
+											) : null}
+										</TableCell>
+										<TableCell>
+											<Loja loja={p.loja} />
+										</TableCell>
+										<TableCell className='text-sm'>
+											{p.forma === "qr" ? "QR do PDV" : "antecipado"}
+											{p.pagador ? <span className='block text-xs text-muted-foreground'>de {p.pagador}</span> : null}
+											{p.conferidoNoPdv ? (
+												<Badge variant='outline' className='mt-0.5'>
+													conferido no PDV
+												</Badge>
+											) : null}
+										</TableCell>
+										<TableCell className='text-right'>
+											<Valor valor={p.valor} />
+										</TableCell>
+									</TableRow>
+								))}
+							</TableBody>
+						</Table>
+						<p className='px-2 pt-2 text-xs text-muted-foreground'>
+							O QR casa pelo código da cobrança; o antecipado pelo valor, de até {DIAS_ANTES_PIX_ANTECIPADO} dias antes
+							da venda a um dia depois. Não encontrado: o cliente pode ter pago em outra conta, em partes, ou um valor
+							diferente.
+						</p>
+					</>
+				) : null}
+			</Alerta>
+
+			<Alerta
+				ok={cobrancas.length === 0}
+				titulo='Boletos e cobranças vencidos'
+				resumo={
+					cobrancas.length === 0 ? (
+						"Nenhum boleto ou cobrança do PDV vencido sem pagamento."
+					) : (
+						<>
+							{cobrancas.length} {cobrancas.length === 1 ? "cobrança vencida" : "cobranças vencidas"} sem pagamento:{" "}
+							<Valor valor={totalCobrancas} className='font-medium text-foreground' />.
+						</>
+					)
+				}>
+				{cobrancas.length ? (
+					<Table>
+						<TableHeader>
+							<TableRow>
+								<TableHead>Vencimento</TableHead>
+								<TableHead>Cliente</TableHead>
+								<TableHead>Situação</TableHead>
+								<TableHead className='text-right'>Valor</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{cobrancas.map((c, i) => (
+								<TableRow key={`${c.loja}-${c.vendaNumero}-${c.parcela}-${i}`}>
+									<TableCell>{rotuloDia(c.vencimento)}</TableCell>
+									<TableCell className='text-sm'>
+										{c.cliente ?? "Cliente"}
+										<span className='block text-xs text-muted-foreground'>
+											{c.loja} · {c.tipo}
+											{c.vendaNumero != null ? ` · venda #${c.vendaNumero}` : ""}
+											{c.parcelas > 1 ? ` · parcela ${c.parcela}/${c.parcelas}` : ""}
+										</span>
+									</TableCell>
+									<TableCell>
+										<Badge
+											variant='outline'
+											className={c.situacao === "EXPIRADO" ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700"}>
+											{c.situacao === "EXPIRADO" ? "expirado" : "atrasado"}
+										</Badge>
+									</TableCell>
+									<TableCell className='text-right'>
+										<Valor valor={c.valor} />
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				) : null}
+			</Alerta>
+		</div>
 	);
 }

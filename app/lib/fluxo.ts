@@ -3,3 +3,9 @@
  * disso no fluxo nem na tela Caixa (decisão do usuário em 03/12/2026).
  */
 export const INICIO_FLUXO = "2026-12-01";
+
+/**
+ * Quantos dias antes da venda o pix antecipado pode ter entrado na conta, na
+ * conferência do pix. Fica aqui, e não no model, porque a tela também mostra.
+ */
+export const DIAS_ANTES_PIX_ANTECIPADO = 7;
