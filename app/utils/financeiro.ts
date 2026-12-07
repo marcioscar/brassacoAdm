@@ -14,12 +14,28 @@
  * parar de criar a divergência, não perpetuá-la. Estas funções existem para
  * LER o que já está gravado.
  */
+/**
+ * Texto de conta/tipo para comparar: sem espaços nas pontas, minúsculo e sem
+ * acento. Lançamentos gravados por fora do app chegaram com "revenda" em vez de
+ * "Revenda" (117 de out/26 a jan/27), e a comparação exata os tirava do custo
+ * de mercadoria. O cálculo não depende de como a palavra foi escrita.
+ */
+export function normalizarConta(texto: string | null | undefined) {
+	return (texto ?? "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 export function ehDespesaFixa(tipo: string | null | undefined) {
-	return tipo === "fixo" || tipo === "fixa";
+	const t = normalizarConta(tipo);
+	return t === "fixo" || t === "fixa";
 }
 
 export function ehDespesaVariavel(tipo: string | null | undefined) {
-	return tipo === "variavel";
+	return normalizarConta(tipo) === "variavel";
+}
+
+/** Mercadoria para revenda (conta "Revenda", escrita de qualquer jeito). */
+export function ehRevenda(conta: string | null | undefined) {
+	return normalizarConta(conta) === "revenda";
 }
 
 /**
@@ -36,7 +52,7 @@ export function ehDespesaVariavel(tipo: string | null | undefined) {
  * contá-los é o cálculo.
  */
 export function ehTransferenciaEntreLojas(conta: string | null | undefined) {
-	return conta === "transferencia";
+	return normalizarConta(conta) === "transferencia";
 }
 
 /**

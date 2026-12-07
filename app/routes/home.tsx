@@ -6,6 +6,7 @@ import {
 	calcularSaudeFinanceira,
 	ehDespesaFixa,
 	ehDespesaVariavel,
+	ehRevenda,
 	ehTransferenciaEntreLojas,
 } from "~/utils/financeiro";
 import { getCompras } from "~/models/compras.server";
@@ -168,9 +169,9 @@ type DespesaClassificavel = ItemComDataValor & {
  */
 function classificarDespesas<T extends DespesaClassificavel>(despesas: T[]) {
 	return {
-		revenda: despesas.filter((d) => d.conta === "Revenda"),
+		revenda: despesas.filter((d) => ehRevenda(d.conta)),
 		variaveis: despesas.filter(
-			(d) => ehDespesaVariavel(d.tipo) && d.conta !== "Revenda",
+			(d) => ehDespesaVariavel(d.tipo) && !ehRevenda(d.conta),
 		),
 		fixas: despesas.filter((d) => ehDespesaFixa(d.tipo)),
 	};
