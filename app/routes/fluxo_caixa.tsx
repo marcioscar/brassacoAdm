@@ -41,8 +41,12 @@ export function meta({}: Route.MetaArgs) {
 
 const OPCOES_DIAS = [7, 15, 30, 60, 90];
 const LOJAS = ["QI", "QNE", "NRT", "SDS"];
-/** Até quantos arquivos da Stone o carregamento da página baixa sozinho (o dia a dia é 3). */
-const AUTO_SINCRONIZAR_ATE = 9;
+/**
+ * Quantos arquivos da Stone cada carregamento da página baixa sozinho: 3 dias das
+ * 4 máquinas (um fim de semana). Atraso maior vai sendo baixado aos poucos, ou
+ * de uma vez pelo botão.
+ */
+const AUTO_SINCRONIZAR_ATE = 12;
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const url = new URL(request.url);
@@ -54,7 +58,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 	let status = await statusStone();
 	let sincronizacao: ResultadoSincronizacao | null = null;
 	const pendentes = status.reduce((s, m) => s + m.pendentes, 0);
-	if (pendentes > 0 && pendentes <= AUTO_SINCRONIZAR_ATE) {
+	if (pendentes > 0) {
 		sincronizacao = await sincronizarStone(AUTO_SINCRONIZAR_ATE);
 		status = await statusStone();
 	}

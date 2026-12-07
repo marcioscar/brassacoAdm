@@ -37,8 +37,8 @@ export function meta({}: Route.MetaArgs) {
 }
 
 const OPCOES_DIAS = [7, 15, 30, 60];
-/** Mesma regra do fluxo de caixa: baixa sozinho quando faltam poucos arquivos. */
-const AUTO_SINCRONIZAR_ATE = 9;
+/** Mesma regra do fluxo de caixa: cada carregamento baixa sozinho até 12 arquivos. */
+const AUTO_SINCRONIZAR_ATE = 12;
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const url = new URL(request.url);
@@ -50,7 +50,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 	let status = await statusStone();
 	const pendentes = status.reduce((s, m) => s + m.pendentes, 0);
-	if (pendentes > 0 && pendentes <= AUTO_SINCRONIZAR_ATE) {
+	if (pendentes > 0) {
 		await sincronizarStone(AUTO_SINCRONIZAR_ATE);
 		status = await statusStone();
 	}
