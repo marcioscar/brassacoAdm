@@ -8,8 +8,10 @@ import { INICIO_FLUXO } from "~/lib/fluxo";
 import {
 	confirmarCartao,
 	confirmarPix,
+	getConferenciaCartao,
 	getDiasCartao,
 	getDiasPix,
+	type ConferenciaCartao,
 	type DepositoMaquina,
 	type DiaPix,
 } from "~/models/conciliacao.server";
@@ -56,8 +58,12 @@ export async function loader({ request }: Route.LoaderArgs) {
 	}
 	// O extrato de hoje ainda está incompleto: o pix vai até ontem.
 	const ontem = dataCivilISO(somarDiasCivil(hoje, -1));
-	const [cartoes, pix] = await Promise.all([getDiasCartao(de, dataCivilISO(hoje)), getDiasPix(de, ontem)]);
-	return { dias, status, cartoes, pix };
+	const [cartoes, pix, conferencia] = await Promise.all([
+		getDiasCartao(de, dataCivilISO(hoje)),
+		getDiasPix(de, ontem),
+		getConferenciaCartao(de, new Map(status.map((s) => [s.stoneCode, s.ultimoDia]))),
+	]);
+	return { dias, status, cartoes, pix, conferencia };
 }
 
 function texto(formData: FormData, campo: string) {
@@ -120,7 +126,7 @@ function totaisPorConta(maquinas: DepositoMaquina[]) {
 }
 
 export default function Conciliacao({ loaderData }: Route.ComponentProps) {
-	const { dias, status, cartoes, pix } = loaderData;
+	const { dias, status, cartoes, pix, conferencia } = loaderData;
 	const [searchParams, setSearchParams] = useSearchParams();
 	const fetcherTodos = useFetcher<typeof action>();
 	const fetcherSync = useFetcher<typeof action>();
@@ -190,6 +196,8 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 				<p className='text-sm text-red-600'>{fetcherTodos.data?.erro || fetcherSync.data?.erro}</p>
 			) : null}
 
+			<ConferenciaCartoes conferencia={conferencia} />
+
 			<div className='rounded-md border'>
 				<Table>
 					<TableHeader>
@@ -231,7 +239,14 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 													</span>
 												) : null}
 											</TableCell>
-											<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(m.valor)}</TableCell>
+											<TableCell className='text-right font-mono tabular-nums'>
+												{formatCurrencyBRL(m.valor)}
+												{Math.abs(m.previsto - m.valor) >= 0.05 ? (
+													<span className='block text-xs text-amber-600' title='Soma das parcelas que a Stone previu pagar nesse dia'>
+														previsto {formatCurrencyBRL(m.previsto)}
+													</span>
+												) : null}
+											</TableCell>
 											<TableCell>
 												<StatusCartao maquina={m} dia={d.dia} />
 											</TableCell>
@@ -283,6 +298,128 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 			</div>
 
 			<SecaoPix dias={pix.dias} erros={pix.erros} />
+		</div>
+	);
+}
+
+const NOME_TIPO: Record<string, string> = { debito: "débito", credito: "crédito", "pre-pago": "pré-pago" };
+
+/** Diferença de centavos é arredondamento: não conta como divergência. */
+const TOLERANCIA = 0.05;
+
+function ConferenciaCartoes({ conferencia }: { conferencia: ConferenciaCartao }) {
+	const { atrasadas, vendas } = conferencia;
+	const divergentes = vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA);
+	const totalAtrasado = atrasadas.reduce((s, p) => s + p.liquido, 0);
+	const [verTodos, setVerTodos] = useState(false);
+	const linhas = verTodos ? vendas : divergentes;
+
+	return (
+		<div className='grid gap-4 lg:grid-cols-2'>
+			<div className='rounded-md border p-4'>
+				<h3 className='font-semibold'>Previsto x depositado</h3>
+				{atrasadas.length === 0 ? (
+					<p className='mt-1 text-sm text-emerald-700'>
+						Tudo o que a Stone previu pagar até o último arquivo baixado foi depositado.
+					</p>
+				) : (
+					<>
+						<p className='mt-1 text-sm text-amber-700'>
+							{atrasadas.length} {atrasadas.length === 1 ? "parcela prevista não foi paga" : "parcelas previstas não foram pagas"}:{" "}
+							<span className='font-mono font-medium tabular-nums'>{formatCurrencyBRL(totalAtrasado)}</span>. Confira
+							no portal da Stone se houve cancelamento, chargeback ou retenção.
+						</p>
+						<Table className='mt-2'>
+							<TableHeader>
+								<TableRow>
+									<TableHead>Previsto</TableHead>
+									<TableHead>Loja</TableHead>
+									<TableHead>Venda</TableHead>
+									<TableHead className='text-right'>Líquido</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{atrasadas.map((p, i) => (
+									<TableRow key={`${p.stoneCode}-${p.previstaEm}-${i}`}>
+										<TableCell>
+											{rotuloDia(p.previstaEm)}
+											<span className='block text-xs text-amber-600'>
+												{p.diasAtraso} {p.diasAtraso === 1 ? "dia" : "dias"} de atraso
+											</span>
+										</TableCell>
+										<TableCell>{p.loja}</TableCell>
+										<TableCell className='text-sm text-muted-foreground'>
+											{p.vendaEm ? rotuloDia(p.vendaEm) : "?"} · {p.tipo ? NOME_TIPO[p.tipo] ?? p.tipo : "cartão"}
+											{p.parcelas && p.parcelas > 1 ? ` · parcela ${p.parcela}/${p.parcelas}` : ""} · bruto{" "}
+											{formatCurrencyBRL(p.bruto)}
+										</TableCell>
+										<TableCell className='text-right font-mono tabular-nums'>{formatCurrencyBRL(p.liquido)}</TableCell>
+									</TableRow>
+								))}
+							</TableBody>
+						</Table>
+					</>
+				)}
+			</div>
+
+			<div className='rounded-md border p-4'>
+				<div className='flex flex-wrap items-center gap-2'>
+					<h3 className='font-semibold'>Vendas no cartão: PDV x maquininha</h3>
+					{vendas.length ? (
+						<Button size='sm' variant='ghost' className='ml-auto h-7' onClick={() => setVerTodos((v) => !v)}>
+							{verTodos ? "Só as diferenças" : "Ver todos os dias"}
+						</Button>
+					) : null}
+				</div>
+				{divergentes.length === 0 && !verTodos ? (
+					<p className='mt-1 text-sm text-emerald-700'>
+						{vendas.length
+							? "Em todos os dias e lojas, o cartão do PDV bate com o que a maquininha da loja passou."
+							: "Ainda não há dias baixados da Stone no período."}
+					</p>
+				) : (
+					<>
+						<p className='mt-1 text-sm text-muted-foreground'>
+							Diferença positiva: o PDV registrou cartão que não passou na maquininha da loja. Negativa: passou na
+							maquininha sem venda de cartão no PDV (lançada em outra forma, ou a venda ficou no dia seguinte).
+						</p>
+						<Table className='mt-2'>
+							<TableHeader>
+								<TableRow>
+									<TableHead>Dia</TableHead>
+									<TableHead>Loja</TableHead>
+									<TableHead className='text-right'>PDV</TableHead>
+									<TableHead className='text-right'>Maquininha</TableHead>
+									<TableHead className='text-right'>Diferença</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{linhas.map((v) => {
+									const difere = Math.abs(v.diferenca) >= TOLERANCIA;
+									return (
+										<TableRow key={`${v.dia}-${v.loja}`}>
+											<TableCell>{rotuloDia(v.dia)}</TableCell>
+											<TableCell>{v.loja}</TableCell>
+											<TableCell className='text-right font-mono tabular-nums'>
+												{formatCurrencyBRL(v.pdv)}
+												<span className='block text-xs text-muted-foreground'>{v.pdvVendas} vendas</span>
+											</TableCell>
+											<TableCell className='text-right font-mono tabular-nums'>
+												{formatCurrencyBRL(v.stone)}
+												<span className='block text-xs text-muted-foreground'>{v.stoneVendas} vendas</span>
+											</TableCell>
+											<TableCell
+												className={`text-right font-mono tabular-nums ${difere ? "text-amber-600" : "text-muted-foreground"}`}>
+												{difere ? formatCurrencyBRL(v.diferenca) : "confere"}
+											</TableCell>
+										</TableRow>
+									);
+								})}
+							</TableBody>
+						</Table>
+					</>
+				)}
+			</div>
 		</div>
 	);
 }

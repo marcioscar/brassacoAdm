@@ -1,6 +1,7 @@
 import { db } from "~/db.server";
 import { MAQUINAS_STONE } from "~/lib/stone";
-import { parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
+import { dataCivilBrasil, dataCivilISO, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
+import { consultar, dataMongo, lerData, type DataBruta } from "~/models/erp.server";
 import { CONTAS_INTER, creditosInter, interConfigurado, type CreditoInter } from "~/models/inter.server";
 
 /**
@@ -27,6 +28,8 @@ export type DepositoMaquina = {
 	/** lancada = confirmada aqui; manual = o dia já tem cartão digitado à mão. */
 	status: "pendente" | "lancada" | "manual";
 	valorLancado: number | null;
+	/** Soma líquida das parcelas que a Stone tinha previsto pagar nesse dia. */
+	previsto: number;
 };
 
 export type DiaCartao = {
@@ -60,13 +63,22 @@ const arredondar = (v: number) => Math.round(v * 100) / 100;
 
 /** Dias com depósito da Stone de `de` a `ate` (`YYYY-MM-DD`), mais recentes primeiro. */
 export async function getDiasCartao(de: string, ate: string): Promise<DiaCartao[]> {
-	const [arquivos, receitas] = await Promise.all([
+	const [arquivos, receitas, parcelas] = await Promise.all([
 		db.stone_arquivos.findMany({ where: { data: { gte: de, lte: ate } } }),
 		db.receitas.findMany({
 			where: { conta: "cartao", data: { gte: dataDoDia(de), lt: somarDiasCivil(dataDoDia(ate), 1) } },
 			select: { valor: true, data: true, origem_stone: true },
 		}),
+		db.stone_parcelas.findMany({
+			where: { cancelada: false, previstaEm: { gte: dataDoDia(de), lt: somarDiasCivil(dataDoDia(ate), 1) } },
+			select: { stoneCode: true, previstaEm: true, liquido: true },
+		}),
 	]);
+	const previstoPor = new Map<string, number>();
+	for (const p of parcelas) {
+		const k = origemStone(p.stoneCode, dataCivilISO(p.previstaEm));
+		previstoPor.set(k, (previstoPor.get(k) ?? 0) + p.liquido);
+	}
 
 	const lancadas = new Map<string, number>();
 	const digitadoPorDia = new Map<string, number>();
@@ -96,6 +108,7 @@ export async function getDiasCartao(de: string, ate: string): Promise<DiaCartao[
 			depositos,
 			status: lancado != null ? "lancada" : digitadoPorDia.has(a.data) ? "manual" : "pendente",
 			valorLancado: lancado ?? null,
+			previsto: arredondar(previstoPor.get(origem) ?? 0),
 		});
 		porDia.set(a.data, lista);
 	}
@@ -126,6 +139,167 @@ export async function confirmarCartao(stoneCode: string, dia: string) {
 	await db.receitas.create({
 		data: { conta: "cartao", descricao: "cartao", valor, loja: m.loja, data: dataDoDia(dia), origem_stone: origem },
 	});
+}
+
+// ---------------------------------------------------------------------------
+// Conferência dos cartões: o que devia ter chegado e não chegou
+// ---------------------------------------------------------------------------
+
+export type ParcelaAtrasada = {
+	stoneCode: string;
+	loja: string;
+	titular: string;
+	/** `YYYY-MM-DD` */
+	previstaEm: string;
+	/** Dia da venda, `YYYY-MM-DD`. */
+	vendaEm: string | null;
+	tipo: string | null;
+	parcela: number;
+	parcelas: number | null;
+	bruto: number;
+	liquido: number;
+	diasAtraso: number;
+};
+
+export type DiaVendaCartao = {
+	dia: string;
+	loja: string;
+	pdv: number;
+	pdvVendas: number;
+	stone: number;
+	stoneVendas: number;
+	/** PDV − Stone. */
+	diferenca: number;
+};
+
+export type ConferenciaCartao = {
+	atrasadas: ParcelaAtrasada[];
+	/** Por loja e dia, de `de` até o último arquivo baixado da máquina da loja. */
+	vendas: DiaVendaCartao[];
+};
+
+type VendaCartaoPdv = {
+	loja: string;
+	criadaEm: DataBruta;
+	forma: string;
+	total: number;
+	creditoUsado?: number | null;
+	pagamentos?: { forma: string; valor: number }[] | null;
+};
+
+/** Parte da venda do PDV paga no cartão (débito + crédito). */
+function valorCartaoPdv(v: VendaCartaoPdv) {
+	if (v.forma === "misto") {
+		return (v.pagamentos ?? [])
+			.filter((p) => p.forma === "debito" || p.forma === "credito")
+			.reduce((s, p) => s + Number(p.valor || 0), 0);
+	}
+	// Troca/devolução: o crédito do cliente abate o que passa no cartão.
+	return Number(v.total || 0) - Number(v.creditoUsado || 0);
+}
+
+/**
+ * Duas conferências, só com dados já baixados:
+ * - parcelas que a Stone previu pagar num dia cujo arquivo já chegou, sem
+ *   pagamento (depósito que não caiu);
+ * - por loja e dia, as vendas de cartão do PDV contra as vendas que a
+ *   maquininha da loja capturou (venda passada em outra máquina, lançada na
+ *   forma errada, cancelada só de um lado…).
+ */
+export async function getConferenciaCartao(
+	de: string,
+	ultimoDiaPorMaquina: Map<string, string | null>,
+): Promise<ConferenciaCartao> {
+	const hoje = dataCivilBrasil(new Date());
+	const atrasadas: ParcelaAtrasada[] = [];
+	const vendas: DiaVendaCartao[] = [];
+
+	for (const m of MAQUINAS_STONE) {
+		const ultimo = ultimoDiaPorMaquina.get(m.stoneCode);
+		if (!ultimo) continue;
+		const ultimoDia = dataDoDia(ultimo);
+
+		const parcelas = await db.stone_parcelas.findMany({
+			where: { stoneCode: m.stoneCode, cancelada: false, pagaEm: null, previstaEm: { lte: ultimoDia } },
+			orderBy: { previstaEm: "asc" },
+		});
+		for (const p of parcelas) {
+			atrasadas.push({
+				stoneCode: m.stoneCode,
+				loja: m.loja,
+				titular: m.titular,
+				previstaEm: dataCivilISO(p.previstaEm),
+				vendaEm: p.capturaEm ? dataCivilISO(dataCivilBrasil(p.capturaEm)) : null,
+				tipo: p.tipo,
+				parcela: p.parcela,
+				parcelas: p.parcelas,
+				bruto: p.bruto,
+				liquido: p.liquido,
+				diasAtraso: Math.round((hoje.getTime() - p.previstaEm.getTime()) / 86_400_000),
+			});
+		}
+
+		if (ultimo < de) continue;
+		// Dia civil em Brasília: das 03:00 UTC às 03:00 UTC do dia seguinte.
+		const inicio = new Date(dataDoDia(de).getTime() + 3 * 3600_000);
+		const fim = new Date(somarDiasCivil(ultimoDia, 1).getTime() + 3 * 3600_000);
+		const [doPdv, daStone] = await Promise.all([
+			consultar<VendaCartaoPdv>("vendas", [
+				{
+					$match: {
+						loja: m.loja,
+						criadaEm: { $gte: dataMongo(inicio), $lt: dataMongo(fim) },
+						forma: { $in: ["debito", "credito", "misto"] },
+						canceladaEm: null, // null também pega o campo ausente
+					},
+				},
+				{ $project: { loja: 1, criadaEm: 1, forma: 1, total: 1, creditoUsado: 1, pagamentos: 1 } },
+			]),
+			db.stone_parcelas.findMany({
+				where: { stoneCode: m.stoneCode, cancelada: false, capturaEm: { gte: inicio, lt: fim } },
+				select: { chave: true, capturaEm: true, bruto: true },
+			}),
+		]);
+
+		const porDia = new Map<string, DiaVendaCartao>();
+		const linha = (dia: string) => {
+			let l = porDia.get(dia);
+			if (!l) {
+				l = { dia, loja: m.loja, pdv: 0, pdvVendas: 0, stone: 0, stoneVendas: 0, diferenca: 0 };
+				porDia.set(dia, l);
+			}
+			return l;
+		};
+		for (const v of doPdv) {
+			const instante = lerData(v.criadaEm);
+			const valor = valorCartaoPdv(v);
+			if (!instante || !(valor > 0)) continue;
+			const l = linha(dataCivilISO(dataCivilBrasil(instante)));
+			l.pdv += valor;
+			l.pdvVendas++;
+		}
+		const contadas = new Set<string>();
+		for (const p of daStone) {
+			if (!p.capturaEm) continue;
+			const l = linha(dataCivilISO(dataCivilBrasil(p.capturaEm)));
+			l.stone += p.bruto; // soma de todas as parcelas = valor da venda
+			if (!contadas.has(p.chave)) {
+				contadas.add(p.chave);
+				l.stoneVendas++;
+			}
+		}
+		for (const l of porDia.values()) {
+			l.pdv = arredondar(l.pdv);
+			l.stone = arredondar(l.stone);
+			l.diferenca = arredondar(l.pdv - l.stone);
+			vendas.push(l);
+		}
+	}
+
+	return {
+		atrasadas,
+		vendas: vendas.sort((a, b) => b.dia.localeCompare(a.dia) || a.loja.localeCompare(b.loja)),
+	};
 }
 
 // ---------------------------------------------------------------------------

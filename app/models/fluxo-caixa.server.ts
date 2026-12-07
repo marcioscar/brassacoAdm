@@ -9,6 +9,7 @@ import {
 import type { StatusMaquinaStone } from "~/models/stone.server";
 import { INICIO_FLUXO } from "~/lib/fluxo";
 import { ehTransferenciaEntreLojas } from "~/utils/financeiro";
+import { consultar, dataMongo, lerData, type DataBruta } from "~/models/erp.server";
 
 /**
  * Fluxo de caixa PREVISTO: o que vai entrar e sair a partir de hoje.
@@ -51,35 +52,10 @@ export type ItemFluxo = {
 /** Situações do Inter que ainda vão virar dinheiro. */
 const SITUACOES_A_RECEBER = ["A_RECEBER", "ATRASADO"];
 
-type DataBruta = Date | string | { $date: string | { $numberLong: string } } | null | undefined;
-
-function lerData(v: DataBruta): Date | null {
-	if (v == null) return null;
-	if (v instanceof Date) return v;
-	if (typeof v === "string") return new Date(v);
-	const d = v.$date;
-	return new Date(typeof d === "string" ? d : Number(d.$numberLong));
-}
-
 /** Data civil de um campo do ERP gravado como meio-dia/15h UTC (ex.: `vencimento`). */
 function dataCivilDoCampo(v: DataBruta): Date | null {
 	const d = lerData(v);
 	return d ? dataCivilBrasil(d) : null;
-}
-
-async function consultar<T>(colecao: string, pipeline: unknown[]): Promise<T[]> {
-	const r = (await db.$runCommandRaw({
-		aggregate: colecao,
-		pipeline,
-		// Sem batchSize o Mongo devolve só os 101 primeiros documentos no primeiro lote.
-		cursor: { batchSize: 1_000_000 },
-		// biome-ignore lint: o tipo do Prisma não aceita o pipeline genérico.
-	} as any)) as unknown as { cursor: { firstBatch: T[] } };
-	return r.cursor.firstBatch;
-}
-
-function dataMongo(d: Date) {
-	return { $date: d.toISOString() };
 }
 
 /** Sábado/domingo → segunda (a Stone e os bancos não pagam no fim de semana). */
