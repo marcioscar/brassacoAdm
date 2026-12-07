@@ -165,7 +165,10 @@ type DespesaClassificavel = ItemComDataValor & {
  *   filtro DENTRO das variáveis, nunca uma subtração do total de Revenda: já
  *   houve Revenda gravada como fixa, e subtraí-la de uma soma onde nunca entrou
  *   derrubava as variáveis abaixo de zero (jan/26 chegou a −R$ 7.106).
- * - `fixas`: "fixo" e "fixa" (ver `ehDespesaFixa`).
+ * - `fixas`: "fixo" e "fixa" (ver `ehDespesaFixa`), também SEM Revenda: houve
+ *   Revenda gravada como fixa (R$ 140 em out/26, R$ 230 em nov/26), que entrava
+ *   na Revenda E nas fixas e saía duas vezes do lucro de caixa — e, no lucro
+ *   real, saía como fixa por cima do CMV, que já conta a mercadoria.
  */
 function classificarDespesas<T extends DespesaClassificavel>(despesas: T[]) {
 	return {
@@ -173,7 +176,7 @@ function classificarDespesas<T extends DespesaClassificavel>(despesas: T[]) {
 		variaveis: despesas.filter(
 			(d) => ehDespesaVariavel(d.tipo) && !ehRevenda(d.conta),
 		),
-		fixas: despesas.filter((d) => ehDespesaFixa(d.tipo)),
+		fixas: despesas.filter((d) => ehDespesaFixa(d.tipo) && !ehRevenda(d.conta)),
 	};
 }
 

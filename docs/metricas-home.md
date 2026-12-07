@@ -101,7 +101,7 @@ Separar o que é **estrutura** (fixo) do que **muda com a atividade** (variável
 
 ### No sistema
 
-- `tipo === "fixo"` → `despesasFixas`.  
+- `tipo === "fixo"` (ou "fixa") → `despesasFixas`, **sem** a conta Revenda: mercadoria lançada como fixa conta só uma vez, como Revenda (lucro de caixa) ou dentro do CMV (lucro real).  
 - `tipo === "variavel"` → entra em `despesasVariaveis`; para o lucro, a conta **Revenda** é **excluída** da soma de variáveis porque a mercadoria entra como custo à parte (Revenda paga ou CMV — ver § 6).
 
 ---

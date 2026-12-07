@@ -56,14 +56,43 @@ export function variacao(atual: number, anterior: number) {
 
 export type Tom = "azul" | "laranja" | "verde" | "vermelho" | "violeta" | "ambar" | "cinza";
 
-const TONS: Record<Tom, { icone: string; cor: string }> = {
-	azul: { icone: "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400", cor: "#1d4ed8" },
-	laranja: { icone: "bg-orange-50 text-orange-600 dark:bg-orange-950/50 dark:text-orange-400", cor: "#f47230" },
-	verde: { icone: "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400", cor: "#10b981" },
-	vermelho: { icone: "bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-400", cor: "#dc2626" },
-	violeta: { icone: "bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-400", cor: "#7c3aed" },
-	ambar: { icone: "bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400", cor: "#d97706" },
-	cinza: { icone: "bg-muted text-muted-foreground", cor: "#78716c" },
+/**
+ * Cada tom: o quadradinho do ícone, a cor da linha do mini-gráfico e o fundo do
+ * cartão (um degradê suave da cor para o branco, com a borda no mesmo tom), para
+ * os cartões não ficarem todos brancos e cada número ter a sua cor.
+ */
+const TONS: Record<Tom, { icone: string; cor: string; cartao: string }> = {
+	azul: {
+		icone: "bg-blue-100/80 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400",
+		cor: "#1d4ed8",
+		cartao: "border-blue-200/70 from-blue-100/70 dark:border-blue-950 dark:from-blue-950/30",
+	},
+	laranja: {
+		icone: "bg-orange-100/80 text-orange-600 dark:bg-orange-950/50 dark:text-orange-400",
+		cor: "#f47230",
+		cartao: "border-orange-200/70 from-orange-100/70 dark:border-orange-950 dark:from-orange-950/30",
+	},
+	verde: {
+		icone: "bg-emerald-100/80 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400",
+		cor: "#10b981",
+		cartao: "border-emerald-200/70 from-emerald-100/70 dark:border-emerald-950 dark:from-emerald-950/30",
+	},
+	vermelho: {
+		icone: "bg-red-100/80 text-red-600 dark:bg-red-950/50 dark:text-red-400",
+		cor: "#dc2626",
+		cartao: "border-red-200/70 from-red-100/70 dark:border-red-950 dark:from-red-950/30",
+	},
+	violeta: {
+		icone: "bg-violet-100/80 text-violet-600 dark:bg-violet-950/50 dark:text-violet-400",
+		cor: "#7c3aed",
+		cartao: "border-violet-200/70 from-violet-100/70 dark:border-violet-950 dark:from-violet-950/30",
+	},
+	ambar: {
+		icone: "bg-amber-100/80 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400",
+		cor: "#d97706",
+		cartao: "border-amber-200/70 from-amber-100/70 dark:border-amber-950 dark:from-amber-950/30",
+	},
+	cinza: { icone: "bg-muted text-muted-foreground", cor: "#78716c", cartao: "from-muted/60" },
 };
 
 /** Seta + percentual + "vs out". `bomQuandoSobe` false para despesas. */
@@ -183,7 +212,7 @@ export function Kpi({
 	erro?: string;
 }) {
 	return (
-		<Card className='gap-0 overflow-hidden py-0 shadow-xs'>
+		<Card className={cn("gap-0 overflow-hidden bg-linear-to-br via-card to-card py-0 shadow-xs", TONS[tom].cartao)}>
 			<div className='px-4 pt-4 pb-3'>
 				<div className='flex min-h-8 items-start justify-between gap-2'>
 					<p className='text-sm text-muted-foreground'>{titulo}</p>

@@ -30,7 +30,7 @@ export default function Layout() {
 						<div className='h-5 w-px bg-border' />
 						<Topo />
 					</header>
-					<div className='min-w-0 flex-1 overflow-auto bg-muted/30 p-4 md:p-6'>
+					<div className='min-w-0 flex-1 overflow-auto bg-slate-100 p-4 md:p-6 dark:bg-background'>
 						<Outlet />
 					</div>
 				</SidebarInset>
