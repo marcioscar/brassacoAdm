@@ -1,6 +1,6 @@
 /**
- * Contas a receber e Inadimplentes do PDV, pela API que o próprio PDV expõe
- * para o financeiro (`/api/financeiro/recebiveis` e `/api/financeiro/inadimplentes`).
+ * Contas a receber, Inadimplentes e Vendas do PDV, pela API que o próprio PDV
+ * expõe para o financeiro (`/api/financeiro/recebiveis`, `/inadimplentes` e `/vendas`).
  *
  * O financeiro não lê nem grava as cobranças direto: a consulta e a baixa são as
  * do PDV (a baixa tira o QR do ar e cancela o boleto no Inter, que este app não
@@ -70,7 +70,7 @@ async function chamar(
 	metodo: "GET" | "POST",
 	busca: string,
 	corpo?: URLSearchParams,
-	rota: "recebiveis" | "inadimplentes" = "recebiveis",
+	rota: "recebiveis" | "inadimplentes" | "vendas" = "recebiveis",
 ) {
 	const base = urlDoPdv();
 	const chave = process.env.PDV_API_KEY?.trim();
@@ -157,4 +157,91 @@ export async function consultarInadimplentesPdv(loja: string | null) {
 export async function acaoInadimplentesPdv(campos: Record<string, string>) {
 	const r = await chamar("POST", "", new URLSearchParams(campos), "inadimplentes");
 	return r as { ok: true; baixa?: string; busca?: ResultadoDaBusca } | { ok: false; erro: string };
+}
+
+export type ItemVendaPdv = {
+	codigo: string;
+	descricao: string;
+	quantidade: number;
+	unidade: string;
+	preco: number;
+	subtotal: number;
+};
+
+export type CobrancaVendaPdv = {
+	parcela: number;
+	parcelas: number;
+	situacao: string;
+	valor: number;
+	vencimento: string;
+	tipo?: string | null;
+	recebidoEm?: string | null;
+};
+
+export type VendaPdv = {
+	id: string;
+	numero: number;
+	loja: string;
+	criadaEm: string;
+	clienteNome: string | null;
+	clienteCpfCnpj: string | null;
+	operador: string;
+	caixa: string;
+	vendedorNome: string | null;
+	forma: string;
+	itens: ItemVendaPdv[];
+	subtotal: number;
+	desconto: number;
+	acrescimo: number | null;
+	recebido: number | null;
+	troco: number | null;
+	total: number;
+	canceladaEm: string | null;
+	canceladaPor: string | null;
+	notaMantidaNoCancelamento: string | null;
+	pixTxid: string | null;
+	pixPagoEm: string | null;
+	pixPagador: string | null;
+	pixConferidoEm: string | null;
+	pixConferidoPor: string | null;
+	cobrancas: CobrancaVendaPdv[];
+	/** Calculados no PDV. */
+	rotuloPagamento: string;
+	condicaoRotulo: string | null;
+	valorPixAntecipado: number;
+	geraCobranca: boolean;
+};
+
+export type ConsultaVendas = {
+	filtro: {
+		loja: string;
+		de: string;
+		ate: string;
+		numero: string;
+		cliente: string;
+		forma: string;
+		valor: string;
+		nota: "" | "sem" | "com";
+		situacao: "todas" | "validas" | "canceladas" | "canceladasComNota" | "pixNaoConferido";
+		pagina: number;
+	};
+	lojas: { codigo: string; nome: string }[];
+	formas: { id: string; rotulo: string }[];
+	vendas: VendaPdv[];
+	total: number;
+	foraDoPeriodo: number;
+	paginas: number;
+	resumo: { vendas: number; faturamento: number; canceladas: number };
+};
+
+/** A tela Vendas da rede do PDV, com os mesmos parâmetros de URL. */
+export async function consultarVendasPdv(params: URLSearchParams) {
+	const qs = params.toString();
+	return (await chamar("GET", qs ? `?${qs}` : "", undefined, "vendas")) as unknown as ConsultaVendas;
+}
+
+/** Marca o Pix antecipado da venda como achado no extrato (feito pelo PDV). */
+export async function conferirPixNoPdv(vendaId: string) {
+	const r = await chamar("POST", "", new URLSearchParams({ intencao: "conferirPix", vendaId }), "vendas");
+	return r as { ok: true } | { ok: false; erro: string };
 }
