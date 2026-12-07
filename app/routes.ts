@@ -22,6 +22,5 @@ export default [
    route("compras", "routes/compras.tsx"),
    route("folha", "routes/folha.tsx"),
    route("receitas", "routes/receitas.tsx"),
-   route("pedidos", "routes/pedidos.tsx"),
   ]),
 ] satisfies RouteConfig;

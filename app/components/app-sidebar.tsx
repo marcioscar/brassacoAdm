@@ -7,7 +7,6 @@ import {
 	HandCoins,
 	Home,
 	ChartColumn,
-	ShoppingBag,
 	Users,
 	ChartNoAxesCombined,
 	Wallet,
@@ -74,10 +73,6 @@ const GRUPOS: { titulo: string; itens: ItemMenu[] }[] = [
 			{ titulo: "Caixa", url: "/caixa", icone: Wallet, cor: "text-emerald-600" },
 			{ titulo: "Conciliação", url: "/conciliacao", icone: ListChecks, cor: "text-sky-600" },
 		],
-	},
-	{
-		titulo: "Loja",
-		itens: [{ titulo: "Pedidos", url: "/pedidos", icone: ShoppingBag, cor: "text-violet-600" }],
 	},
 ];
 
