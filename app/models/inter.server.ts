@@ -77,6 +77,18 @@ function pedir(c: Config, method: string, path: string, headers: Record<string, 
 	});
 }
 
+/** O Inter às vezes cai por instantes (503) ou pede calma (429): tenta de novo antes de desistir. */
+const ESPERAS_RETENTATIVA = [1_000, 3_000, 6_000];
+
+async function pedirComRetentativa(c: Config, path: string, headers: Record<string, string>) {
+	for (let tentativa = 0; ; tentativa++) {
+		const r = await pedir(c, "GET", path, headers);
+		const passageiro = r.status === 429 || r.status >= 500;
+		if (!passageiro || tentativa >= ESPERAS_RETENTATIVA.length) return r;
+		await new Promise((ok) => setTimeout(ok, ESPERAS_RETENTATIVA[tentativa]));
+	}
+}
+
 // O endpoint de token aceita poucas chamadas por minuto por credencial (que o PDV
 // também usa): guardamos o token até perto de vencer.
 const tokens = new Map<string, { valor: string; expiraEm: number }>();
@@ -137,8 +149,12 @@ export async function creditosInter(conta: string, de: string, ate: string): Pro
 			pagina: String(pagina),
 			tamanhoPagina: "1000",
 		});
-		const { status, corpo } = await pedir(c, "GET", `/banking/v2/extrato/completo?${qs}`, headers);
-		if (status !== 200) throw new Error(`Inter ${conta}: falha ao ler o extrato (${status})`);
+		const { status, corpo } = await pedirComRetentativa(c, `/banking/v2/extrato/completo?${qs}`, headers);
+		if (status !== 200) {
+			throw new Error(
+				`Inter ${conta}: falha ao ler o extrato (${status}${status >= 500 ? ", o Inter está fora do ar; tente de novo em alguns minutos" : ""})`,
+			);
+		}
 		const dados = JSON.parse(corpo) as { transacoes?: TransacaoInter[]; ultimaPagina?: boolean };
 		for (const t of dados.transacoes ?? []) {
 			if (t.tipoOperacao !== "C") continue;
