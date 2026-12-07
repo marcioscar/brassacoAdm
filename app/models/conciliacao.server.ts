@@ -507,8 +507,6 @@ export type PixNaoEncontrado = {
 	forma: "qr" | "antecipado";
 	valor: number;
 	pagador: string | null;
-	/** O escritório já marcou como conferido no PDV. */
-	conferidoNoPdv: boolean;
 };
 
 export type ResumoPixConta = {
@@ -862,7 +860,6 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 							forma: "qr",
 							valor,
 							pagador: null,
-							conferidoNoPdv: false,
 						});
 					}
 				} else if (p.forma === "antecipado") {
@@ -1002,6 +999,11 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 			r.antecipado.valor += a.valor;
 		}
 		for (const a of restantes) {
+			// Já conferido no PDV pelo escritório (achou o pix por fora): não é pendência.
+			if (lerData(a.v.pixConferidoEm) != null) {
+				r.antecipado.achados++;
+				continue;
+			}
 			naoEncontrados.push({
 				conta: c.conta,
 				loja: a.v.loja,
@@ -1011,7 +1013,6 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 				forma: "antecipado",
 				valor: a.valor,
 				pagador: a.v.pixPagador?.trim() || null,
-				conferidoNoPdv: lerData(a.v.pixConferidoEm) != null,
 			});
 		}
 		// Vencidos sem o próprio pagamento: o cliente pode ter pago o mesmo valor direto

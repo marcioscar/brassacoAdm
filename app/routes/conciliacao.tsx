@@ -974,11 +974,6 @@ function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix })
 										<TableCell className='text-sm whitespace-normal'>
 											{p.forma === "qr" ? "QR do PDV" : "antecipado"}
 											{p.pagador ? <span className='block text-xs text-muted-foreground'>de {p.pagador}</span> : null}
-											{p.conferidoNoPdv ? (
-												<Badge variant='outline' className='mt-0.5'>
-													conferido no PDV
-												</Badge>
-											) : null}
 										</TableCell>
 										<TableCell className='text-right'>
 											<Valor valor={p.valor} />
