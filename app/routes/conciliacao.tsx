@@ -15,7 +15,7 @@ import { cn } from "~/lib/utils";
 import type { Route } from "./+types/conciliacao";
 import { dataCivilISO, obterHojeDataCivilUTC, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { formatCurrencyBRL } from "~/lib/formatters";
-import { DIAS_ANTES_PIX_ANTECIPADO, INICIO_FLUXO } from "~/lib/fluxo";
+import { DIAS_ANTES_PIX_ANTECIPADO, DIAS_ANTES_PIX_PELO_NOME, INICIO_FLUXO } from "~/lib/fluxo";
 import {
 	confirmarCartao,
 	confirmarPix,
@@ -75,7 +75,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 	const ontem = dataCivilISO(somarDiasCivil(hoje, -1));
 	// Uma leitura do extrato para a lista e a conferência; começa antes porque o
 	// pix antecipado pode ter entrado dias antes da venda.
-	const inicioExtrato = dataCivilISO(somarDiasCivil(parseDataCivilISO(de) ?? hoje, -DIAS_ANTES_PIX_ANTECIPADO));
+	const inicioExtrato = dataCivilISO(somarDiasCivil(parseDataCivilISO(de) ?? hoje, -DIAS_ANTES_PIX_PELO_NOME));
 	const extratos = await lerExtratosInter(inicioExtrato, ontem);
 	const [cartoes, pix, conferencia, conferenciaPix] = await Promise.all([
 		getDiasCartao(de, dataCivilISO(hoje)),
@@ -904,7 +904,7 @@ function ContaPix({ dia: d }: { dia: DiaPix }) {
 }
 
 function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix }) {
-	const { resumo, naoEncontrados, cobrancas } = conferencia;
+	const { resumo, naoEncontrados, achadosAproximados, cobrancas } = conferencia;
 	const totalCobrancas = cobrancas.reduce((s, c) => s + c.valor, 0);
 	const totalNaoEncontrado = naoEncontrados.reduce((s, p) => s + p.valor, 0);
 
@@ -939,12 +939,23 @@ function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix })
 									<Valor valor={totalNaoEncontrado} className='font-medium text-foreground' />.
 								</>
 							)}
+							{achadosAproximados.length ? (
+								<>
+									{" "}
+									{achadosAproximados.length}{" "}
+									{achadosAproximados.length === 1 ? "achado com ressalva" : "achados com ressalva"} (valor diferente, em
+									partes ou pago antes).
+								</>
+							) : null}
 						</span>
 					</>
 				}>
-				{naoEncontrados.length ? (
-					<>
-						<Table>
+				{naoEncontrados.length || achadosAproximados.length ? (
+					<div className='flex flex-col gap-3'>
+						{naoEncontrados.length ? (
+							<div>
+								<p className='px-2 pb-1 text-sm font-medium text-amber-700'>Não encontrados: confira com a loja</p>
+								<Table>
 							<TableHeader>
 								<TableRow>
 									<TableHead>Venda</TableHead>
@@ -981,12 +992,63 @@ function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix })
 								))}
 							</TableBody>
 						</Table>
-						<p className='px-2 pt-2 text-xs text-muted-foreground'>
-							O QR casa pelo código da cobrança; o antecipado pelo valor, de até {DIAS_ANTES_PIX_ANTECIPADO} dias antes
-							da venda a um dia depois. Não encontrado: o cliente pode ter pago em outra conta, em partes, ou um valor
-							diferente.
+							</div>
+						) : null}
+						{achadosAproximados.length ? (
+							<div>
+								<p className='px-2 pb-1 text-sm font-medium'>Achados com ressalva</p>
+								<Table>
+									<TableHeader>
+										<TableRow>
+											<TableHead>Venda</TableHead>
+											<TableHead>Loja</TableHead>
+											<TableHead>Como entrou</TableHead>
+											<TableHead className='text-right'>Valor</TableHead>
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{achadosAproximados.map((p, i) => (
+											<TableRow key={`${p.loja}-${p.vendaNumero}-${i}`}>
+												<TableCell>
+													{rotuloDia(p.dia)} {p.hora}
+													{p.vendaNumero != null ? (
+														<span className='block text-xs text-muted-foreground'>venda #{p.vendaNumero}</span>
+													) : null}
+												</TableCell>
+												<TableCell>
+													<Loja loja={p.loja} />
+												</TableCell>
+												<TableCell className='text-sm'>
+													{p.como === "diferenca" ? (
+														<span className='text-amber-700'>
+															entrou <Valor valor={p.creditos[0].valor} />, {p.diferenca > 0 ? "a mais" : "a menos"}{" "}
+															<Valor valor={Math.abs(p.diferenca)} />
+														</span>
+													) : p.como === "partes" ? (
+														`pago em ${p.creditos.length} partes`
+													) : (
+														"pago antes da venda"
+													)}
+													<span className='block text-xs text-muted-foreground'>
+														{p.creditos.map((x) => `${rotuloDia(x.dia)} ${x.hora} ${formatCurrencyBRL(x.valor)}`).join(" + ")}
+													</span>
+												</TableCell>
+												<TableCell className='text-right'>
+													<Valor valor={p.valor} />
+												</TableCell>
+											</TableRow>
+										))}
+									</TableBody>
+								</Table>
+							</div>
+						) : null}
+						<p className='px-2 text-xs text-muted-foreground'>
+							O QR casa pelo código da cobrança. O antecipado pelo valor, de até {DIAS_ANTES_PIX_ANTECIPADO} dias antes da
+							venda a um dia depois, aceitando até R$ 1,00 de diferença; ou pelo nome de quem pagou, em partes ou até{" "}
+							{DIAS_ANTES_PIX_PELO_NOME} dias antes. Não encontrado: o cliente pode ter pago em outra conta ou não ter
+							pago.
 						</p>
-					</>
+					</div>
 				) : null}
 			</Alerta>
 

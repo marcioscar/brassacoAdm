@@ -2,7 +2,7 @@ import { db } from "~/db.server";
 import { MAQUINAS_STONE } from "~/lib/stone";
 import { dataCivilBrasil, dataCivilISO, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { consultar, dataMongo, lerData, type DataBruta } from "~/models/erp.server";
-import { DIAS_ANTES_PIX_ANTECIPADO } from "~/lib/fluxo";
+import { DIAS_ANTES_PIX_ANTECIPADO, DIAS_ANTES_PIX_PELO_NOME } from "~/lib/fluxo";
 import {
 	CONTA_INTER_DA_LOJA,
 	CONTAS_INTER,
@@ -531,9 +531,30 @@ export type CobrancaAtrasada = {
 	tipo: string;
 };
 
+/**
+ * Pix antecipado achado fora da regra exata: diferença de centavos, pago em
+ * partes, ou pelo nome, bem antes da venda (encomenda).
+ */
+export type ComoAchado = "diferenca" | "partes" | "antes";
+
+export type PixAchadoAproximado = {
+	conta: string;
+	loja: string;
+	vendaNumero: number | null;
+	dia: string;
+	hora: string;
+	valor: number;
+	pagador: string | null;
+	como: ComoAchado;
+	creditos: { dia: string; hora: string; valor: number; pagador: string }[];
+	/** Soma dos créditos − valor da venda. */
+	diferenca: number;
+};
+
 export type ConferenciaPix = {
 	resumo: ResumoPixConta[];
 	naoEncontrados: PixNaoEncontrado[];
+	achadosAproximados: PixAchadoAproximado[];
 	cobrancas: CobrancaAtrasada[];
 };
 
@@ -567,6 +588,51 @@ function partesDaVenda(v: VendaPixPdv) {
 	return [{ forma: v.forma, valor: Number(v.total || 0) - Number(v.creditoUsado || 0) }];
 }
 
+/** Diferença máxima para casar um antecipado digitado com centavos errados. */
+const DIFERENCA_PIX_TOLERADA = 1;
+
+const PALAVRAS_DE_LIGACAO = new Set(["DE", "DA", "DO", "DAS", "DOS", "E"]);
+
+/** Palavras de um nome, sem acento, sem número e sem "de/da/dos". */
+function palavrasDoNome(nome: string) {
+	return nome
+		.normalize("NFD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.toUpperCase()
+		.replace(/[^A-Z ]/g, " ")
+		.split(/\s+/)
+		.filter((p) => p.length >= 2 && !PALAVRAS_DE_LIGACAO.has(p));
+}
+
+/**
+ * O nome que o vendedor digitou bate com o pagador do extrato: o primeiro nome
+ * igual e, se ele digitou mais de um nome, mais um em comum ("Maria das Graças"
+ * não casa com qualquer Maria).
+ */
+function mesmoPagador(digitado: string, doExtrato: string) {
+	const a = palavrasDoNome(digitado);
+	const b = new Set(palavrasDoNome(doExtrato));
+	if (!a.length || !b.size || !b.has(a[0])) return false;
+	return a.length === 1 || a.slice(1).some((p) => b.has(p));
+}
+
+/** Até 4 créditos que somam exatamente `alvo` (o cliente pagou em partes). */
+function somaExata(lista: CreditoInter[], alvo: number): CreditoInter[] | null {
+	const alvoCentavos = Math.round(alvo * 100);
+	const valores = lista.map((x) => Math.round(x.valor * 100));
+	function busca(inicio: number, resto: number, escolhidos: number[]): number[] | null {
+		if (resto === 0 && escolhidos.length >= 2) return escolhidos;
+		if (escolhidos.length === 4 || resto <= 0) return null;
+		for (let i = inicio; i < valores.length; i++) {
+			const r = busca(i + 1, resto - valores[i], [...escolhidos, i]);
+			if (r) return r;
+		}
+		return null;
+	}
+	const r = busca(0, alvoCentavos, []);
+	return r ? r.map((i) => lista[i]) : null;
+}
+
 const distanciaDias = (a: string, b: string) => Math.abs(dataDoDia(a).getTime() - dataDoDia(b).getTime()) / 86_400_000;
 
 /**
@@ -579,6 +645,7 @@ const distanciaDias = (a: string, b: string) => Math.abs(dataDoDia(a).getTime() 
 export async function getConferenciaPix(de: string, ate: string, lidos: ExtratosInter): Promise<ConferenciaPix> {
 	const resumo: ResumoPixConta[] = [];
 	const naoEncontrados: PixNaoEncontrado[] = [];
+	const achadosAproximados: PixAchadoAproximado[] = [];
 	const hoje = dataCivilISO(dataCivilBrasil(new Date()));
 
 	const [vendas, cobrancasPdv] = await Promise.all([
@@ -692,31 +759,99 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 		}
 
 		// Depois dos QR, para um antecipado não roubar o crédito de um pix com txid.
+		// Três passadas, da regra mais segura para a mais solta, para a mais solta não
+		// tomar um crédito que casa exatamente com outra venda.
+		const janela = (dia: string, antes: number) => ({
+			desde: dataCivilISO(somarDiasCivil(dataDoDia(dia), -antes)),
+			ate: dataCivilISO(somarDiasCivil(dataDoDia(dia), 1)),
+		});
+		const livres = (dia: string, antes: number) => {
+			const j = janela(dia, antes);
+			return creditos.filter((x) => !usados.has(x.id) && x.dia >= j.desde && x.dia <= j.ate);
+		};
+		// Primeiro o pix direto na chave (sem txid), depois o mais perto do dia da venda.
+		const ordem = (dia: string) => (x: CreditoInter, y: CreditoInter) =>
+			Number(Boolean(x.txid)) - Number(Boolean(y.txid)) || distanciaDias(x.dia, dia) - distanciaDias(y.dia, dia);
+
+		let restantes = antecipados;
+		const casar = (a: (typeof antecipados)[number], como: ComoAchado | null, usadosAgora: CreditoInter[]) => {
+			for (const x of usadosAgora) usados.add(x.id);
+			r.antecipado.achados++;
+			if (!como) return;
+			achadosAproximados.push({
+				conta: c.conta,
+				loja: a.v.loja,
+				vendaNumero: a.v.numero ?? null,
+				dia: a.dia,
+				hora: a.hora,
+				valor: a.valor,
+				pagador: a.v.pixPagador?.trim() || null,
+				como,
+				creditos: usadosAgora.map((x) => ({ dia: x.dia, hora: x.inclusao.slice(11, 16), valor: x.valor, pagador: x.pagador })),
+				diferenca: arredondar(usadosAgora.reduce((t, x) => t + x.valor, 0) - a.valor),
+			});
+		};
+
+		// 1. Mesmo valor, de até 7 dias antes a um dia depois.
+		restantes = restantes.filter((a) => {
+			const x = livres(a.dia, DIAS_ANTES_PIX_ANTECIPADO)
+				.filter((x) => Math.abs(x.valor - a.valor) < 0.01)
+				.sort(ordem(a.dia))[0];
+			if (!x) return true;
+			casar(a, null, [x]);
+			return false;
+		});
+		// 2. Diferença de até R$ 1 (centavos digitados errado), na mesma janela.
+		restantes = restantes.filter((a) => {
+			const x = livres(a.dia, DIAS_ANTES_PIX_ANTECIPADO)
+				.filter((x) => Math.abs(x.valor - a.valor) <= DIFERENCA_PIX_TOLERADA)
+				.sort((x, y) => Math.abs(x.valor - a.valor) - Math.abs(y.valor - a.valor) || ordem(a.dia)(x, y))[0];
+			if (!x) return true;
+			casar(a, "diferenca", [x]);
+			return false;
+		});
+		// 3. Pelo nome de quem pagou: perto da venda, em partes que somam o valor;
+		//    senão um pix de até 30 dias antes (encomenda) ou partes nesse período.
+		restantes = restantes.filter((a) => {
+			const nome = a.v.pixPagador?.trim();
+			if (!nome) return true;
+			const doPagador = (antes: number) =>
+				livres(a.dia, antes)
+					.filter((x) => mesmoPagador(nome, x.pagador))
+					.sort(ordem(a.dia));
+			const perto = somaExata(doPagador(DIAS_ANTES_PIX_ANTECIPADO).slice(0, 12), a.valor);
+			if (perto) {
+				casar(a, "partes", perto);
+				return false;
+			}
+			const todos = doPagador(DIAS_ANTES_PIX_PELO_NOME);
+			const um = todos.find((x) => Math.abs(x.valor - a.valor) < 0.01);
+			if (um) {
+				casar(a, "antes", [um]);
+				return false;
+			}
+			const partes = somaExata(todos.slice(0, 12), a.valor);
+			if (!partes) return true;
+			casar(a, "partes", partes);
+			return false;
+		});
+
 		for (const a of antecipados) {
 			r.antecipado.total++;
 			r.antecipado.valor += a.valor;
-			const desde = dataCivilISO(somarDiasCivil(dataDoDia(a.dia), -DIAS_ANTES_PIX_ANTECIPADO));
-			const ateDia = dataCivilISO(somarDiasCivil(dataDoDia(a.dia), 1));
-			const candidatos = creditos
-				.filter((x) => !usados.has(x.id) && Math.abs(x.valor - a.valor) < 0.01 && x.dia >= desde && x.dia <= ateDia)
-				// Primeiro o pix direto na chave (sem txid), depois o mais perto do dia da venda.
-				.sort((x, y) => Number(Boolean(x.txid)) - Number(Boolean(y.txid)) || distanciaDias(x.dia, a.dia) - distanciaDias(y.dia, a.dia));
-			if (candidatos[0]) {
-				r.antecipado.achados++;
-				usados.add(candidatos[0].id);
-			} else {
-				naoEncontrados.push({
-					conta: c.conta,
-					loja: a.v.loja,
-					vendaNumero: a.v.numero ?? null,
-					dia: a.dia,
-					hora: a.hora,
-					forma: "antecipado",
-					valor: a.valor,
-					pagador: a.v.pixPagador?.trim() || null,
-					conferidoNoPdv: lerData(a.v.pixConferidoEm) != null,
-				});
-			}
+		}
+		for (const a of restantes) {
+			naoEncontrados.push({
+				conta: c.conta,
+				loja: a.v.loja,
+				vendaNumero: a.v.numero ?? null,
+				dia: a.dia,
+				hora: a.hora,
+				forma: "antecipado",
+				valor: a.valor,
+				pagador: a.v.pixPagador?.trim() || null,
+				conferidoNoPdv: lerData(a.v.pixConferidoEm) != null,
+			});
 		}
 		r.qr.valor = arredondar(r.qr.valor);
 		r.antecipado.valor = arredondar(r.antecipado.valor);
@@ -742,5 +877,6 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 		.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
 
 	naoEncontrados.sort((a, b) => b.dia.localeCompare(a.dia) || b.hora.localeCompare(a.hora));
-	return { resumo, naoEncontrados, cobrancas };
+	achadosAproximados.sort((a, b) => b.dia.localeCompare(a.dia) || b.hora.localeCompare(a.hora));
+	return { resumo, naoEncontrados, achadosAproximados, cobrancas };
 }

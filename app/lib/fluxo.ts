@@ -9,3 +9,9 @@ export const INICIO_FLUXO = "2026-12-01";
  * conferência do pix. Fica aqui, e não no model, porque a tela também mostra.
  */
 export const DIAS_ANTES_PIX_ANTECIPADO = 7;
+
+/**
+ * Pelo nome de quem pagou, a conferência aceita um pix de até tantos dias antes
+ * da venda (encomenda paga adiantado). O extrato é lido desde então.
+ */
+export const DIAS_ANTES_PIX_PELO_NOME = 30;
