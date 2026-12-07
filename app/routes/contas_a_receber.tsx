@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { data, Link, useFetcher, useNavigation, useSearchParams } from "react-router";
 import { AlertCircle, CircleCheck, FileText, HandCoins, Search, TriangleAlert, Wallet } from "lucide-react";
 import type { Route } from "./+types/contas_a_receber";
+import { BaixaPeloPdv } from "~/components/baixa-pdv";
 import { GradeKpis, Kpi, TituloPagina } from "~/components/pagina";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -73,11 +74,6 @@ const SITUACOES = [
 const EM_ABERTO = ["A_RECEBER", "EM_PROCESSAMENTO", "ATRASADO", "PROTESTO"];
 const RECEBIDAS = ["RECEBIDO", "PAGO", "MARCADO_RECEBIDO", "PAGO_NA_LOJA"];
 const EXPIRADO_CONTA_DESDE = "2025-01-01";
-const FORMAS = [
-	{ id: "dinheiro", rotulo: "Dinheiro" },
-	{ id: "pix", rotulo: "Pix" },
-	{ id: "cartao", rotulo: "Cartão" },
-];
 const ROTULOS: Record<string, string> = {
 	A_RECEBER: "A receber",
 	EM_PROCESSAMENTO: "Emitindo",
@@ -531,7 +527,7 @@ function Linha({ conta, hoje, pdv }: { conta: RecebivelPdv; hoje: string; pdv: s
 			{baixando ? (
 				<TableRow className='bg-muted/40 hover:bg-muted/40'>
 					<TableCell colSpan={9}>
-						<FormularioBaixa conta={conta} onFechar={() => setBaixando(false)} />
+						<BaixaPeloPdv boleto={conta} onFechar={() => setBaixando(false)} />
 					</TableCell>
 				</TableRow>
 			) : null}
@@ -540,55 +536,6 @@ function Linha({ conta, hoje, pdv }: { conta: RecebivelPdv; hoje: string; pdv: s
 }
 
 type RespostaBaixa = { ok: true; baixa: string } | { ok: false; erro: string };
-
-/** "Recebido na loja": o PDV cancela o boleto (ou tira o QR do ar) no Inter e marca como pago. */
-function FormularioBaixa({ conta, onFechar }: { conta: RecebivelPdv; onFechar: () => void }) {
-	const baixa = useFetcher<RespostaBaixa>();
-	const enviando = baixa.state !== "idle";
-	const resposta = baixa.state === "idle" ? baixa.data : undefined;
-	const [forma, setForma] = useState("dinheiro");
-	return (
-		<baixa.Form method='post' className='flex flex-wrap items-center gap-2 text-sm'>
-			<input type='hidden' name='intencao' value='baixar' />
-			<input type='hidden' name='origem' value={conta.origem} />
-			<input type='hidden' name='id' value={conta.id} />
-			<input type='hidden' name='forma' value={forma} />
-			<span className='text-muted-foreground'>
-				Cliente pagou por fora: o {conta.origem === "pdv" ? "boleto/QR" : "boleto"} é cancelado no Inter para não ser pago de novo.
-			</span>
-			<Select value={forma} onValueChange={setForma}>
-				<SelectTrigger size='sm' className='w-[120px]' aria-label='Como o cliente pagou'>
-					<SelectValue />
-				</SelectTrigger>
-				<SelectContent>
-					{FORMAS.map((f) => (
-						<SelectItem key={f.id} value={f.id}>
-							{f.rotulo}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
-			<Input
-				name='valor'
-				defaultValue={conta.valor.toFixed(2).replace(".", ",")}
-				inputMode='decimal'
-				aria-label='Valor recebido'
-				className='h-8 w-28 text-right font-mono'
-			/>
-			<Button type='submit' size='sm' disabled={enviando}>
-				{enviando ? "Baixando no Inter…" : "Confirmar baixa"}
-			</Button>
-			<Button type='button' size='sm' variant='ghost' onClick={onFechar}>
-				Voltar
-			</Button>
-			{resposta ? (
-				<span className={cn("w-full", resposta.ok ? "font-medium text-emerald-700" : "text-red-600")} role='status'>
-					{resposta.ok ? resposta.baixa : resposta.erro}
-				</span>
-			) : null}
-		</baixa.Form>
-	);
-}
 
 /** Pix do mesmo valor feito direto na chave, achado pelo PDV só pelo nome: confirma aqui. */
 function SugestaoPixNaChave({ id, pix }: { id: string; pix: NonNullable<RecebivelPdv["pixNaChave"]> }) {

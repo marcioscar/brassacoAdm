@@ -13,6 +13,7 @@ import {
 	Wallet,
 	ListChecks,
 	WalletCards,
+	UserX,
 	type LucideIcon,
 } from "lucide-react";
 import {
@@ -53,6 +54,7 @@ const GRUPOS: { titulo: string; itens: ItemMenu[] }[] = [
 			{ titulo: "Compras", url: "/compras", icone: ShoppingCart, cor: "text-emerald-600" },
 			{ titulo: "Contas a pagar", url: "/contas_a_pagar", icone: HandCoins, cor: "text-amber-600" },
 			{ titulo: "Contas a receber", url: "/contas_a_receber", icone: WalletCards, cor: "text-blue-600" },
+			{ titulo: "Inadimplentes", url: "/inadimplentes", icone: UserX, cor: "text-red-600" },
 			{ titulo: "Folha", url: "/folha", icone: Users, cor: "text-teal-600" },
 		],
 	},

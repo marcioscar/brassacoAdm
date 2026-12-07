@@ -9,6 +9,7 @@ export default [
    route("despesas/boleto/:id", "routes/despesas.boleto.$id.tsx"),
    route("contas_a_pagar", "routes/contas_a_pagar.tsx"),
    route("contas_a_receber", "routes/contas_a_receber.tsx"),
+   route("inadimplentes", "routes/inadimplentes.tsx"),
    route("fluxo_caixa", "routes/fluxo_caixa.tsx"),
    route("caixa", "routes/caixa.tsx"),
    route("conciliacao", "routes/conciliacao.tsx"),
