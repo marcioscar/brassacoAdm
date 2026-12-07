@@ -15,6 +15,7 @@ import {
 	UserX,
 	Receipt,
 	LogOut,
+	ChevronRight,
 	type LucideIcon,
 } from "lucide-react";
 import {
@@ -29,7 +30,9 @@ import {
 	SidebarMenuButton,
 	SidebarMenuItem,
 	SidebarRail,
+	useSidebar,
 } from "~/components/ui/sidebar";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "~/components/ui/collapsible";
 import {
 	Select,
 	SelectContent,
@@ -104,6 +107,50 @@ function obterFiltroMesAno(matches: ReturnType<typeof useMatches>) {
 	};
 }
 
+function itemAtivo(pathname: string, url: string) {
+	return url === "/" ? pathname === "/" : pathname.startsWith(url);
+}
+
+/**
+ * Grupo do menu que abre e fecha pelo título, como no financeiro da Quattor.
+ * O grupo da tela atual fica sempre aberto; com o menu recolhido em ícones,
+ * todos aparecem (sem título não haveria onde clicar para abrir).
+ */
+function Grupo({ grupo, pathname }: { grupo: (typeof GRUPOS)[number]; pathname: string }) {
+	const { state, isMobile } = useSidebar();
+	const temAtivo = grupo.itens.some((i) => itemAtivo(pathname, i.url));
+	const [aberto, setAberto] = useState(true);
+	const soIcones = state === "collapsed" && !isMobile;
+	return (
+		<Collapsible open={soIcones || aberto || temAtivo} onOpenChange={setAberto} className='group/grupo'>
+			<SidebarGroup className='py-1'>
+				<SidebarGroupLabel asChild>
+					<CollapsibleTrigger className='w-full text-[11px] tracking-wider uppercase hover:text-sidebar-foreground'>
+						{grupo.titulo}
+						<ChevronRight className='ml-auto size-3.5 transition-transform group-data-[state=open]/grupo:rotate-90' />
+					</CollapsibleTrigger>
+				</SidebarGroupLabel>
+				<CollapsibleContent>
+					<SidebarGroupContent>
+						<SidebarMenu>
+							{grupo.itens.map((item) => (
+								<SidebarMenuItem key={item.url}>
+									<SidebarMenuButton asChild tooltip={item.titulo} isActive={itemAtivo(pathname, item.url)}>
+										<Link to={item.url}>
+											<item.icone className={item.cor} />
+											<span>{item.titulo}</span>
+										</Link>
+									</SidebarMenuButton>
+								</SidebarMenuItem>
+							))}
+						</SidebarMenu>
+					</SidebarGroupContent>
+				</CollapsibleContent>
+			</SidebarGroup>
+		</Collapsible>
+	);
+}
+
 export function AppSidebar({ usuario }: { usuario: { nome: string; email: string } }) {
 	const matches = useMatches();
 	const { pathname } = useLocation();
@@ -173,30 +220,11 @@ export function AppSidebar({ usuario }: { usuario: { nome: string; email: string
 			</SidebarHeader>
 			<SidebarContent>
 				{GRUPOS.map((grupo) => (
-					<SidebarGroup key={grupo.titulo}>
-						<SidebarGroupLabel>{grupo.titulo}</SidebarGroupLabel>
-						<SidebarGroupContent>
-							<SidebarMenu>
-								{grupo.itens.map((item) => (
-									<SidebarMenuItem key={item.url}>
-										<SidebarMenuButton
-											asChild
-											tooltip={item.titulo}
-											isActive={item.url === "/" ? pathname === "/" : pathname.startsWith(item.url)}>
-											<Link to={item.url}>
-												<item.icone className={item.cor} />
-												<span>{item.titulo}</span>
-											</Link>
-										</SidebarMenuButton>
-									</SidebarMenuItem>
-								))}
-							</SidebarMenu>
-						</SidebarGroupContent>
-					</SidebarGroup>
+					<Grupo key={grupo.titulo} grupo={grupo} pathname={pathname} />
 				))}
 				{filtroMesAno ? (
 					<SidebarGroup>
-						<SidebarGroupLabel>Filtro</SidebarGroupLabel>
+						<SidebarGroupLabel className='text-[11px] tracking-wider uppercase'>Filtro</SidebarGroupLabel>
 						<SidebarGroupContent>
 							<div className='px-2 text-sm'>
 								<label htmlFor='mesAnoSidebar' className='text-xs font-medium'>
