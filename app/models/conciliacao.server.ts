@@ -659,11 +659,11 @@ function mesmoPagador(digitado: string, doExtrato: string) {
 }
 
 /** Até 4 créditos que somam exatamente `alvo` (o cliente pagou em partes). */
-function somaExata(lista: CreditoInter[], alvo: number): CreditoInter[] | null {
+function somaExata(lista: CreditoInter[], alvo: number, minimo = 2): CreditoInter[] | null {
 	const alvoCentavos = Math.round(alvo * 100);
 	const valores = lista.map((x) => Math.round(x.valor * 100));
 	function busca(inicio: number, resto: number, escolhidos: number[]): number[] | null {
-		if (resto === 0 && escolhidos.length >= 2) return escolhidos;
+		if (resto === 0 && escolhidos.length >= minimo) return escolhidos;
 		if (escolhidos.length === 4 || resto <= 0) return null;
 		for (let i = inicio; i < valores.length; i++) {
 			const r = busca(i + 1, resto - valores[i], [...escolhidos, i]);
@@ -674,6 +674,20 @@ function somaExata(lista: CreditoInter[], alvo: number): CreditoInter[] | null {
 	const r = busca(0, alvoCentavos, []);
 	return r ? r.map((i) => lista[i]) : null;
 }
+
+/** Sobrenomes (todas as palavras menos a primeira, de 3 letras ou mais) em comum. */
+function mesmaFamilia(a: string, b: string) {
+	const sobrenomes = (n: string) => palavrasDoNome(n).slice(1).filter((p) => p.length >= 3);
+	const deB = new Set(sobrenomes(b));
+	return sobrenomes(a).some((p) => deB.has(p));
+}
+
+/** Quantos minutos separam dois créditos do extrato (`inclusao` em Brasília). */
+const minutosEntre = (a: CreditoInter, b: CreditoInter) =>
+	Math.abs(Date.parse(a.inclusao.replace(" ", "T")) - Date.parse(b.inclusao.replace(" ", "T"))) / 60_000;
+
+/** Até quantos minutos do pix do cliente um parente pode ter pago o resto. */
+const MINUTOS_PARTE_DA_FAMILIA = 60;
 
 const distanciaDias = (a: string, b: string) => Math.abs(dataDoDia(a).getTime() - dataDoDia(b).getTime()) / 86_400_000;
 
@@ -950,10 +964,26 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 				livres(a.dia, antes)
 					.filter((x) => mesmoPagador(nome, x.pagador))
 					.sort(ordem(a.dia));
-			const perto = somaExata(doPagador(DIAS_ANTES_PIX_ANTECIPADO).slice(0, 12), a.valor);
+			const doCliente = doPagador(DIAS_ANTES_PIX_ANTECIPADO);
+			const perto = somaExata(doCliente.slice(0, 12), a.valor);
 			if (perto) {
 				casar(a, "partes", perto);
 				return false;
+			}
+			// O resto pago por um parente (mesmo sobrenome de quem pagou) logo em seguida.
+			for (const x of doCliente) {
+				const parentes = livres(a.dia, DIAS_ANTES_PIX_ANTECIPADO).filter(
+					(y) =>
+						y.id !== x.id &&
+						!y.txid &&
+						minutosEntre(x, y) <= MINUTOS_PARTE_DA_FAMILIA &&
+						mesmaFamilia(x.pagador, y.pagador),
+				);
+				const resto = somaExata(parentes.slice(0, 12), a.valor - x.valor, 1);
+				if (resto) {
+					casar(a, "partes", [x, ...resto]);
+					return false;
+				}
 			}
 			const todos = doPagador(DIAS_ANTES_PIX_PELO_NOME);
 			const um = todos.find((x) => Math.abs(x.valor - a.valor) < 0.01);
