@@ -44,6 +44,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Redeploy no Portainer
+        timeout-minutes: 15
         env:
           PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
         run: |
@@ -51,5 +52,18 @@ jobs:
             echo "::warning::PORTAINER_WEBHOOK_URL não configurado — pulando redeploy"
             exit 0
           fi
-          # -f: falha (e marca o deploy como erro) se o Portainer responder 4xx/5xx
-          curl -fsS --retry 3 -X POST "$PORTAINER_WEBHOOK_URL"
+          # A imagem já está no Docker Hub; aqui só avisamos o Portainer.
+          # Às vezes o runner do GitHub não alcança o servidor por alguns minutos:
+          # cada tentativa desiste em 20 s (e não em 2 min), e insistimos por
+          # até ~10 min antes de marcar o deploy como erro.
+          # -f: falha se o Portainer responder 4xx/5xx.
+          for tentativa in 1 2 3 4 5 6 7 8; do
+            if curl -fsS --connect-timeout 20 --max-time 60 -X POST "$PORTAINER_WEBHOOK_URL"; then
+              echo "Portainer avisado (tentativa $tentativa)"
+              exit 0
+            fi
+            echo "::warning::Portainer não respondeu (tentativa $tentativa de 8); nova tentativa em 60 s"
+            sleep 60
+          done
+          echo "::error::Portainer não respondeu. A imagem nova está no Docker Hub: atualize a stack no Portainer (pull e redeploy) ou rode este workflow de novo."
+          exit 1
