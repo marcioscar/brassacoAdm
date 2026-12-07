@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CartesianGrid, Line, LineChart, XAxis } from "recharts";
+import { Area, Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts";
 import { getReceitas } from "~/models/receitas.server";
 import type { Route } from "./+types/home";
 import {
@@ -43,8 +43,28 @@ import {
 	type ChartConfig,
 } from "~/components/ui/chart";
 import { Badge } from "~/components/ui/badge";
-import { Button } from "~/components/ui/button";
-import { TrendingUp, TrendingDown, CalendarClock, Barcode } from "lucide-react";
+import {
+	BanknoteArrowDown,
+	BanknoteArrowUp,
+	Barcode,
+	CalendarClock,
+	CircleCheck,
+	HandCoins,
+	PiggyBank,
+	ShoppingCart,
+} from "lucide-react";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
+import {
+	CabecalhoPagina,
+	FaixaIndicadores,
+	formatPct,
+	GradeKpis,
+	Kpi,
+	LinhaVariacao,
+	MiniKpi,
+	Pagina,
+	variacao,
+} from "~/components/pagina";
 import { getEstoques } from "~/models/estoque";
 import React from "react";
 import { Link } from "react-router";
@@ -53,8 +73,7 @@ import { Link } from "react-router";
 
 export function meta({}: Route.MetaArgs) {
 	return [
-		{ title: "Brassaco ADM" },
-		{ name: "description", content: "Welcome to React Router!" },
+		{ title: "Resumo · BrasSaco Financeiro" },
 	];
 }
 type ItemComDataValor = { data: Date | string | null; valor: number | null };
@@ -104,9 +123,6 @@ function obterMesAnoSeguinte({ mes, ano }: MesAno): MesAno {
 	return mes === 12 ? { mes: 1, ano: ano + 1 } : { mes: mes + 1, ano };
 }
 
-function formatarPercentual(valor: number) {
-	return `${valor.toFixed(2)}%`;
-}
 
 /**
  * Base de TODOS os números de despesa da home: só o que foi pago, e sem as
@@ -122,13 +138,6 @@ function filtrarDespesasPagas<T extends ItemComPago>(itens: T[]) {
 	);
 }
 
-function calcularVariacaoPercentual(atual: number, anterior: number) {
-	if (anterior === 0) {
-		if (atual === 0) return 0;
-		return 100;
-	}
-	return ((atual - anterior) / anterior) * 100;
-}
 
 function calcularLucroLiquido(
 	faturamento: number,
@@ -430,29 +439,36 @@ function resumirContasAPagar(abertas: ItemComDataValor[]) {
 	}
 	return resumo;
 }
+const NOMES_MES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+/** Valor curto para o eixo dos gráficos: 12 mil, 1,2 mi. */
+function formatarBRLCurto(v: number) {
+	const a = Math.abs(v);
+	if (a >= 1_000_000) return `${(v / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`;
+	if (a >= 1_000) return `${Math.round(v / 1_000).toLocaleString("pt-BR")} mil`;
+	return String(Math.round(v));
+}
+
+const chartConfig = {
+	receitas: { label: "Receitas", theme: { light: "#1d4ed8", dark: "#3b82f6" } },
+	despesas: { label: "Despesas", theme: { light: "#dc2626", dark: "#ef4444" } },
+	compras: { label: "Compras", theme: { light: "#059669", dark: "#10b981" } },
+	lucroLiquido: { label: "Lucro líquido", theme: { light: "#d97706", dark: "#f59e0b" } },
+	lucroReal: { label: "Lucro real", theme: { light: "#7c3aed", dark: "#a78bfa" } },
+} satisfies ChartConfig;
+
+/** Linha do tooltip: a cor e o nome da série, e o valor em R$. */
+const linhaDoTooltip = (value: unknown, name: unknown, item: { color?: string }) => (
+	<div className='flex w-full items-center justify-between gap-4'>
+		<span className='flex items-center gap-1.5 text-muted-foreground'>
+			<span className='size-2 rounded-[2px]' style={{ background: item.color }} />
+			{chartConfig[name as keyof typeof chartConfig]?.label ?? String(name)}
+		</span>
+		<span className='font-mono font-medium tabular-nums'>{formatCurrencyBRL(Number(value))}</span>
+	</div>
+);
+
 export default function Home({ loaderData }: Route.ComponentProps) {
-	const chartConfig = {
-		receitas: {
-			label: "Receitas",
-			color: "#0511F2",
-		},
-		despesas: {
-			label: "Despesas",
-			color: "#E3836D",
-		},
-		compras: {
-			label: "Compras",
-			color: "#0D0D0D",
-		},
-		lucroLiquido: {
-			label: "Lucro Líquido",
-			color: "#6DE3B8",
-		},
-		lucroReal: {
-			label: "Lucro Real",
-			color: "var(--chart-5)",
-		},
-	} satisfies ChartConfig;
 	const {
 		receitas,
 		compras,
@@ -486,27 +502,15 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 		[tendencia],
 	);
 
-	const variacaoTexto = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
-	const variacaoReceitas = calcularVariacaoPercentual(
-		totais.receitas,
-		anterior.totais.receitas,
-	);
-	const variacaoReceitasTexto = variacaoTexto(variacaoReceitas);
-	const variacaoCompras = calcularVariacaoPercentual(
-		totais.compras,
-		anterior.totais.compras,
-	);
-	const variacaoComprasTexto = variacaoTexto(variacaoCompras);
-	const variacaoDespesas = calcularVariacaoPercentual(
-		totais.despesas,
-		anterior.totais.despesas,
-	);
-	const variacaoDespesasTexto = variacaoTexto(variacaoDespesas);
-	const variacaoLucroLiquido = calcularVariacaoPercentual(
-		saudeFinanceira.lucroLiquido,
-		anterior.saude.lucroLiquido,
-	);
-	const variacaoLucroLiquidoTexto = variacaoTexto(variacaoLucroLiquido);
+	// Mês em andamento: comparar o parcial com o mês cheio anterior engana, e o
+	// mini-gráfico para no último mês fechado.
+	const hoje = obterMesAnoAtual();
+	const mesCorrente = hoje.mes === mesAnoSelecionado.mes && hoje.ano === mesAnoSelecionado.ano;
+	const diaDeHoje = obterHojeDataCivilUTC().getUTCDate();
+	const historico = mesCorrente ? tendencia.slice(0, -1) : tendencia;
+	const nomeMes = NOMES_MES[mesAnoSelecionado.mes - 1];
+	const nomeMesAnterior = NOMES_MES[anterior.mesAno.mes - 1].slice(0, 3);
+	const parcial = <span>parcial · dia {diaDeHoje} de {diasNoMes(mesAnoSelecionado)}</span>;
 
 	const chartData = useMemo(() => {
 		const { listas } = atual;
@@ -521,7 +525,10 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 			atual.saude.lucroLiquidoReal,
 			chartMode,
 		);
+		// Mês em andamento: os dias que ainda não chegaram ficam fora (no acumulado
+		// viravam uma reta até o fim do mês).
 	}, [atual, chartMode]);
+	const chartDataAteHoje = mesCorrente ? chartData.slice(0, diaDeHoje) : chartData;
 
 	const tendenciaData = useMemo(
 		() =>
@@ -534,348 +541,339 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 		[tendencia],
 	);
 
+	/** Para onde foi o dinheiro: despesas pagas do mês por conta. */
+	const composicao = useMemo(() => {
+		const porConta = new Map<string, number>();
+		for (const d of atual.listas.despesas as Array<ItemComDataValor & { conta?: string | null }>) {
+			const conta = d.conta?.trim() || "Sem conta";
+			porConta.set(conta, (porConta.get(conta) ?? 0) + Number(d.valor || 0));
+		}
+		const total = [...porConta.values()].reduce((s, v) => s + v, 0);
+		const ordenadas = [...porConta].map(([conta, valor]) => ({ conta, valor })).sort((a, b) => b.valor - a.valor);
+		const resto = ordenadas.slice(7).reduce((s, x) => s + x.valor, 0);
+		const linhas = resto > 0 ? [...ordenadas.slice(0, 7), { conta: "Outras", valor: resto }] : ordenadas;
+		return { total, linhas: linhas.map((l) => ({ ...l, pct: total > 0 ? (l.valor / total) * 100 : 0 })) };
+	}, [atual]);
+
+	const lucro = saudeFinanceira.lucroLiquido;
+
 	return (
-		<div className='container mt-4 mx-auto flex flex-col gap-4'>
-			<VencimentosCard vencimentos={vencimentos} />
-			<div className='*:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card dark:*:data-[slot=card]:bg-card grid grid-cols-1 gap-4 px-4 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:shadow-xs *:data-[slot=card]:overflow-hidden md:grid-cols-2 lg:grid-cols-3 lg:px-6'>
-				<Card className='@container/card'>
+		<Pagina>
+			<CabecalhoPagina
+				titulo='Resumo'
+				descricao={`Resultado de ${nomeMes} de ${mesAnoSelecionado.ano}${mesCorrente ? " · mês em andamento" : ""}`}>
+				{vencimentos.itens.length === 0 ? (
+					<Badge variant='outline' className='gap-1.5 bg-background'>
+						<CircleCheck className='size-3.5 text-emerald-600' />
+						Nada vencendo {vencimentos.de === vencimentos.ate ? "hoje" : "no fim de semana"}
+					</Badge>
+				) : null}
+			</CabecalhoPagina>
+
+			{vencimentos.itens.length > 0 ? <VencimentosCard vencimentos={vencimentos} /> : null}
+
+			<GradeKpis>
+				<Kpi
+					titulo='Receitas'
+					icone={BanknoteArrowUp}
+					tom='azul'
+					valor={formatCurrencyBRL(totais.receitas)}
+					linha={mesCorrente ? parcial : <LinhaVariacao pct={variacao(totais.receitas, anterior.totais.receitas)} contra={nomeMesAnterior} />}
+					historico={historico.map((m) => m.totais.receitas)}
+				/>
+				<Kpi
+					titulo='Despesas pagas'
+					icone={BanknoteArrowDown}
+					tom='vermelho'
+					valor={formatCurrencyBRL(totais.despesas)}
+					linha={
+						mesCorrente ? parcial : (
+							<LinhaVariacao pct={variacao(totais.despesas, anterior.totais.despesas)} contra={nomeMesAnterior} bomQuandoSobe={false} />
+						)
+					}
+					historico={historico.map((m) => m.totais.despesas)}
+				/>
+				<Kpi
+					titulo='Compras (NF)'
+					icone={ShoppingCart}
+					tom='verde'
+					valor={formatCurrencyBRL(totais.compras)}
+					linha={
+						mesCorrente ? parcial : (
+							<LinhaVariacao pct={variacao(totais.compras, anterior.totais.compras)} contra={nomeMesAnterior} bomQuandoSobe={false} />
+						)
+					}
+					historico={historico.map((m) => m.totais.compras)}
+				/>
+				<Kpi
+					titulo='Lucro líquido'
+					icone={PiggyBank}
+					tom={lucro >= 0 ? "ambar" : "vermelho"}
+					valor={formatCurrencyBRL(lucro)}
+					valorClasse={lucro < 0 ? "text-red-600" : ""}
+					linha={
+						<>
+							{mesCorrente ? null : <LinhaVariacao pct={variacao(lucro, anterior.saude.lucroLiquido)} contra={nomeMesAnterior} />}
+							<span>
+								{mesCorrente ? "" : "· "}lucratividade {formatPct(saudeFinanceira.lucratividade)}
+							</span>
+						</>
+					}
+					historico={historico.map((m) => m.saude.lucroLiquido)}
+				/>
+			</GradeKpis>
+
+			<FaixaIndicadores>
+				<MiniKpi
+					titulo='Lucro real (CMV)'
+					valor={saudeFinanceira.lucroLiquidoReal != null ? formatCurrencyBRL(saudeFinanceira.lucroLiquidoReal) : "aguardando"}
+					valorClasse={
+						saudeFinanceira.lucroLiquidoReal == null
+							? "text-muted-foreground"
+							: saudeFinanceira.lucroLiquidoReal < 0
+								? "text-red-600"
+								: ""
+					}
+					nota={
+						saudeFinanceira.lucratividadeReal != null
+							? `${formatPct(saudeFinanceira.lucratividadeReal)} · CMV ${formatCurrencyBRL(saudeFinanceira.cmv ?? 0)}`
+							: estoqueInicial == null
+								? "sem estoque de abertura do mês"
+								: "falta o estoque do dia 1 do mês seguinte"
+					}
+				/>
+				<MiniKpi
+					titulo='Ponto de equilíbrio'
+					valor={formatCurrencyBRL(saudeFinanceira.pontoEquilibrio)}
+					nota={`margem ${formatPct(saudeFinanceira.margemEquilibrio)} · ${saudeFinanceira.baseEquilibrio === "cmv" ? "base CMV" : "base caixa"}`}
+				/>
+				<MiniKpi
+					titulo='Margem bruta'
+					valor={ultimoMesComCmv?.saude.margemBruta != null ? formatPct(ultimoMesComCmv.saude.margemBruta) : "—"}
+					nota={
+						ultimoMesComCmv
+							? `markup ${ultimoMesComCmv.saude.markup != null ? `${ultimoMesComCmv.saude.markup.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}×` : "—"} · ${descreverMesCmv(ultimoMesComCmv.mesAno, mesAnoSelecionado)}`
+							: "sem estoque para o CMV"
+					}
+				/>
+				<MiniKpi
+					titulo='Cobertura de estoque'
+					valor={
+						ultimoMesComCmv?.saude.coberturaEstoqueDias != null
+							? `${Math.round(ultimoMesComCmv.saude.coberturaEstoqueDias)} dias`
+							: "—"
+					}
+					nota={ultimoMesComCmv ? descreverMesCmv(ultimoMesComCmv.mesAno, mesAnoSelecionado) : "sem estoque para o CMV"}
+				/>
+			</FaixaIndicadores>
+
+			<div className='grid grid-cols-1 gap-4 lg:grid-cols-3'>
+				<Card className='shadow-xs lg:col-span-2'>
 					<CardHeader>
-						<CardDescription className='text-blue-600'>
-							Receitas
+						<CardTitle>Movimento de {nomeMes}</CardTitle>
+						<CardDescription>
+							{chartMode === "acumulado" ? "Acumulado dia a dia" : "Valor de cada dia"}
 						</CardDescription>
-						<CardTitle className='text-lg  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{formatCurrencyBRL(totais.receitas)}
-						</CardTitle>
-						<CardAction className='flex max-w-[96px] items-center justify-end overflow-hidden'>
-							<Badge
-								variant='outline'
-								className='flex w-full items-center justify-center gap-1 whitespace-nowrap text-xs'>
-								{variacaoReceitas >= 0 ? (
-									<TrendingUp className='size-3 text-green-500' />
-								) : (
-									<TrendingDown className='size-3 text-red-400' />
-								)}
-								{variacaoReceitasTexto}
-							</Badge>
+						<CardAction>
+							<Alternador
+								valor={chartMode}
+								opcoes={[
+									{ valor: "diario", rotulo: "Diário" },
+									{ valor: "acumulado", rotulo: "Acumulado" },
+								]}
+								onChange={setChartMode}
+							/>
 						</CardAction>
 					</CardHeader>
+					<CardContent className='px-2 sm:px-6'>
+						<ChartContainer config={chartConfig} className='aspect-auto h-[280px] w-full'>
+							<ComposedChart data={chartDataAteHoje} margin={{ left: 4, right: 12 }}>
+								<defs>
+									<linearGradient id='fillReceitas' x1='0' y1='0' x2='0' y2='1'>
+										<stop offset='5%' stopColor='var(--color-receitas)' stopOpacity={0.35} />
+										<stop offset='95%' stopColor='var(--color-receitas)' stopOpacity={0.02} />
+									</linearGradient>
+									<linearGradient id='fillDespesas' x1='0' y1='0' x2='0' y2='1'>
+										<stop offset='5%' stopColor='var(--color-despesas)' stopOpacity={0.3} />
+										<stop offset='95%' stopColor='var(--color-despesas)' stopOpacity={0.02} />
+									</linearGradient>
+								</defs>
+								<CartesianGrid vertical={false} />
+								<XAxis
+									dataKey='date'
+									tickLine={false}
+									axisLine={false}
+									tickMargin={8}
+									minTickGap={32}
+									tickFormatter={(value) => formatarLabelDiaISO(String(value))}
+								/>
+								<YAxis tickLine={false} axisLine={false} width={68} tickFormatter={(v) => formatarBRLCurto(Number(v))} />
+								<ChartTooltip
+									cursor={false}
+									content={
+										<ChartTooltipContent
+											indicator='dot'
+											labelFormatter={(_, p) => formatarLabelDiaISO(String(p?.[0]?.payload?.date ?? ""))}
+											formatter={linhaDoTooltip}
+										/>
+									}
+								/>
+								<Area dataKey='receitas' type='monotone' fill='url(#fillReceitas)' stroke='var(--color-receitas)' strokeWidth={2} />
+								<Area dataKey='despesas' type='monotone' fill='url(#fillDespesas)' stroke='var(--color-despesas)' strokeWidth={2} />
+								<Line dataKey='compras' type='monotone' stroke='var(--color-compras)' strokeWidth={2} dot={false} />
+								<Line dataKey='lucroLiquido' type='monotone' stroke='var(--color-lucroLiquido)' strokeWidth={2} strokeDasharray='4 3' dot={false} />
+								<ChartLegend content={<ChartLegendContent />} />
+							</ComposedChart>
+						</ChartContainer>
+					</CardContent>
 				</Card>
-				<Card className='@container/card'>
+
+				<ContasAPagarCard contas={contasAPagar} />
+			</div>
+
+			<div className='grid grid-cols-1 gap-4 lg:grid-cols-3'>
+				<Card className='shadow-xs lg:col-span-2'>
 					<CardHeader>
-						<CardDescription className='text-red-600'>Despesas</CardDescription>
-						<CardTitle className='text-2xl  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{formatCurrencyBRL(totais.despesas)}
-						</CardTitle>
-						<CardAction className='flex max-w-[96px] items-center justify-end overflow-hidden'>
-							<Badge
-								variant='outline'
-								className='flex w-full items-center justify-center gap-1 whitespace-nowrap text-xs'>
-								{variacaoDespesas >= 0 ? (
-									<TrendingUp className='size-3 text-red-400' />
-								) : (
-									<TrendingDown className='size-3 text-green-400' />
-								)}
-								{variacaoDespesasTexto}
-							</Badge>
+						<CardTitle>Últimos 12 meses</CardTitle>
+						<CardDescription>
+							Receitas, lucro de caixa e lucro real (só nos meses com estoque de fechamento)
+						</CardDescription>
+					</CardHeader>
+					<CardContent className='px-2 sm:px-6'>
+						<ChartContainer config={chartConfig} className='aspect-auto h-[280px] w-full'>
+							<ComposedChart data={tendenciaData} margin={{ left: 4, right: 12 }}>
+								<CartesianGrid vertical={false} />
+								<XAxis dataKey='mes' tickLine={false} axisLine={false} tickMargin={8} />
+								<YAxis tickLine={false} axisLine={false} width={68} tickFormatter={(v) => formatarBRLCurto(Number(v))} />
+								<ChartTooltip cursor={{ fill: "var(--muted)", opacity: 0.5 }} content={<ChartTooltipContent indicator='dot' formatter={linhaDoTooltip} />} />
+								<Bar dataKey='receitas' fill='var(--color-receitas)' radius={[4, 4, 0, 0]} maxBarSize={36} fillOpacity={0.85} />
+								<Line dataKey='lucroLiquido' type='monotone' stroke='var(--color-lucroLiquido)' strokeWidth={2} dot={{ r: 3 }} />
+								<Line dataKey='lucroReal' type='monotone' stroke='var(--color-lucroReal)' strokeWidth={2} dot={{ r: 3 }} connectNulls={false} />
+								<ChartLegend content={<ChartLegendContent />} />
+							</ComposedChart>
+						</ChartContainer>
+					</CardContent>
+				</Card>
+
+				<Card className='shadow-xs'>
+					<CardHeader>
+						<CardTitle>Para onde foi o dinheiro</CardTitle>
+						<CardDescription>Despesas pagas em {nomeMes}, por conta</CardDescription>
+						<CardAction>
+							<Badge variant='outline' className='tabular-nums'>{formatCurrencyBRL(composicao.total)}</Badge>
 						</CardAction>
 					</CardHeader>
-				</Card>
-				<Card className='@container/card'>
-					<CardHeader>
-						<CardDescription className='text-green-600'>
-							Compras
-						</CardDescription>
-						<CardTitle className='text-2xl  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{formatCurrencyBRL(totais.compras)}
-						</CardTitle>
-						<CardAction className='flex max-w-[96px] items-center justify-end overflow-hidden'>
-							<Badge
-								variant='outline'
-								className='flex w-full items-center justify-center gap-1 whitespace-nowrap text-xs'>
-								{variacaoCompras >= 0 ? (
-									<TrendingUp className='size-3 text-green-500' />
-								) : (
-									<TrendingDown className='size-3 text-red-500' />
-								)}
-								{variacaoComprasTexto}
-							</Badge>
-						</CardAction>
-					</CardHeader>
-				</Card>
-				<Card className='@container/card'>
-					<CardHeader>
-						<CardDescription className=''>Lucro Líquido</CardDescription>
-						<CardTitle className='text-2xl  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{formatCurrencyBRL(saudeFinanceira.lucroLiquido)}
-						</CardTitle>
-						<CardAction className='flex max-w-[96px] items-center justify-end overflow-hidden'>
-							<Badge
-								variant='outline'
-								className='flex w-full items-center justify-center gap-1 whitespace-nowrap text-xs'>
-								{variacaoLucroLiquido >= 0 ? (
-									<TrendingUp className='size-3 text-green-500' />
-								) : (
-									<TrendingDown className='size-3 text-red-500' />
-								)}
-								{variacaoLucroLiquidoTexto}
-							</Badge>
-						</CardAction>
-					</CardHeader>
-					<CardFooter>
-						<CardDescription>
-							Lucratividade:{" "}
-							{formatarPercentual(saudeFinanceira.lucratividade)} · mercadoria
-							pela Revenda paga
-						</CardDescription>
-					</CardFooter>
-				</Card>
-				<Card className='@container/card'>
-					<CardHeader>
-						<CardDescription className=''>Lucro real</CardDescription>
-						<CardTitle className='text-2xl  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{saudeFinanceira.lucroLiquidoReal != null
-								? formatCurrencyBRL(saudeFinanceira.lucroLiquidoReal)
-								: "—"}
-						</CardTitle>
-						<CardAction className='flex max-w-[96px] items-center justify-end overflow-hidden'></CardAction>
-					</CardHeader>
-					<CardFooter>
-						<CardDescription>
-							{saudeFinanceira.lucratividadeReal != null
-								? `Lucratividade real: ${formatarPercentual(saudeFinanceira.lucratividadeReal)} · CMV ${formatCurrencyBRL(saudeFinanceira.cmv ?? 0)}`
-								: estoqueInicial == null
-									? "Sem estoque de abertura do mês"
-									: "Aguardando o estoque do dia 1 do mês seguinte"}
-						</CardDescription>
-					</CardFooter>
-				</Card>
-				<Card className='@container/card'>
-					<CardHeader>
-						<CardDescription>Ponto de Equilíbrio</CardDescription>
-						<CardTitle className='text-2xl  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{formatCurrencyBRL(saudeFinanceira.pontoEquilibrio)}
-						</CardTitle>
-					</CardHeader>
-					<CardFooter>
-						<CardDescription>
-							Margem de contribuição:{" "}
-							{formatarPercentual(saudeFinanceira.margemEquilibrio)} ·{" "}
-							{saudeFinanceira.baseEquilibrio === "cmv"
-								? "base CMV"
-								: "base caixa (sem CMV no mês)"}
-						</CardDescription>
-					</CardFooter>
-				</Card>
-				<Card className='@container/card'>
-					<CardHeader>
-						<CardDescription>Margem bruta</CardDescription>
-						<CardTitle className='text-2xl  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{ultimoMesComCmv?.saude.margemBruta != null
-								? formatarPercentual(ultimoMesComCmv.saude.margemBruta)
-								: "—"}
-						</CardTitle>
-					</CardHeader>
-					<CardFooter>
-						<CardDescription>
-							{ultimoMesComCmv
-								? `Markup ${ultimoMesComCmv.saude.markup != null ? `${ultimoMesComCmv.saude.markup.toFixed(2)}×` : "—"} · ${descreverMesCmv(ultimoMesComCmv.mesAno, mesAnoSelecionado)}`
-								: "Sem estoque para calcular o CMV"}
-						</CardDescription>
-					</CardFooter>
-				</Card>
-				<Card className='@container/card'>
-					<CardHeader>
-						<CardDescription>Cobertura de estoque</CardDescription>
-						<CardTitle className='text-2xl  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{ultimoMesComCmv?.saude.coberturaEstoqueDias != null
-								? `${Math.round(ultimoMesComCmv.saude.coberturaEstoqueDias)} dias`
-								: "—"}
-						</CardTitle>
-					</CardHeader>
-					<CardFooter>
-						<CardDescription>
-							{ultimoMesComCmv
-								? `Estoque parado no ritmo de venda · ${descreverMesCmv(ultimoMesComCmv.mesAno, mesAnoSelecionado)}`
-								: "Sem estoque para calcular o CMV"}
-						</CardDescription>
-					</CardFooter>
-				</Card>
-				<Card className='@container/card'>
-					<CardHeader>
-						<CardDescription>
-							<Link to='/contas_a_pagar' className='hover:underline'>
-								Contas a pagar
-							</Link>
-						</CardDescription>
-						<CardTitle className='text-2xl  tabular-nums @[250px]/card:text-xl font-light font-mono'>
-							{formatCurrencyBRL(contasAPagar.total)}
-						</CardTitle>
-						{contasAPagar.vencido > 0 ? (
-							<CardAction>
-								<Badge variant='destructive' className='whitespace-nowrap text-xs'>
-									{formatCurrencyBRL(contasAPagar.vencido)} vencido
-								</Badge>
-							</CardAction>
-						) : null}
-					</CardHeader>
-					<CardFooter>
-						<CardDescription>
-							{contasAPagar.quantidade}{" "}
-							{contasAPagar.quantidade === 1 ? "boleto" : "boletos"} em aberto ·{" "}
-							{formatCurrencyBRL(contasAPagar.proximos7Dias)} nos próximos 7 dias
-						</CardDescription>
-					</CardFooter>
+					<CardContent>
+						{composicao.linhas.length ? (
+							<ul className='flex flex-col gap-3'>
+								{composicao.linhas.map((l) => (
+									<li key={l.conta}>
+										<div className='mb-1 flex items-baseline justify-between gap-3 text-sm'>
+											<span className='truncate font-medium'>{l.conta}</span>
+											<span className='shrink-0 tabular-nums text-muted-foreground'>
+												<span className='font-medium text-foreground'>{formatCurrencyBRL(l.valor)}</span> ·{" "}
+												{formatPct(l.pct, 0)}
+											</span>
+										</div>
+										<div className='h-2 overflow-hidden rounded-full bg-muted'>
+											<div
+												className='h-full rounded-full bg-red-600/80 dark:bg-red-500/80'
+												style={{ width: `${Math.max(l.pct, 1)}%` }}
+											/>
+										</div>
+									</li>
+								))}
+							</ul>
+						) : (
+							<p className='py-8 text-center text-sm text-muted-foreground'>Nenhuma despesa paga no mês</p>
+						)}
+					</CardContent>
 				</Card>
 			</div>
-			<Card className='pt-0'>
-				<CardHeader className='flex items-center gap-2 space-y-0 border-b py-5 sm:flex-row'>
-					<div className='grid flex-1 gap-1'>
-						<CardTitle>Receitas, Despesas e Compras</CardTitle>
-						<CardDescription>
-							{chartMode === "acumulado"
-								? "Valores acumulados do mês atual"
-								: "Valores diários do mês atual"}
-						</CardDescription>
-					</div>
-					<div className='flex items-center gap-2'>
-						<Button
-							type='button'
-							variant={chartMode === "diario" ? "default" : "outline"}
-							onClick={() => setChartMode("diario")}>
-							Diário
-						</Button>
-						<Button
-							type='button'
-							variant={chartMode === "acumulado" ? "default" : "outline"}
-							onClick={() => setChartMode("acumulado")}>
-							Acumulado
-						</Button>
-					</div>
-				</CardHeader>
-				<CardContent className='px-2 pt-4 sm:px-6 sm:pt-6'>
-					<ChartContainer
-						config={chartConfig}
-						className='aspect-auto h-[250px] w-full'>
-						<LineChart
-							accessibilityLayer
-							data={chartData}
-							margin={{ left: 12, right: 12 }}>
-							<CartesianGrid vertical={false} />
-							<XAxis
-								dataKey='date'
-								tickLine={false}
-								axisLine={false}
-								tickMargin={8}
-								minTickGap={32}
-								tickFormatter={(value) =>
-									formatarLabelDiaISO(String(value))
-								}
-							/>
-							<ChartTooltip
-								cursor={false}
-								content={
-									<ChartTooltipContent
-										labelFormatter={(value) =>
-											formatarLabelDiaISO(String(value))
-										}
-										indicator='dot'
-									/>
-								}
-							/>
-							<Line
-								dataKey='receitas'
-								type='monotone'
-								stroke='var(--color-receitas)'
-								strokeWidth={2}
-								dot={false}
-							/>
-							<Line
-								dataKey='despesas'
-								type='monotone'
-								stroke='var(--color-despesas)'
-								strokeWidth={2}
-								dot={false}
-							/>
-							<Line
-								dataKey='compras'
-								type='monotone'
-								stroke='var(--color-compras)'
-								strokeWidth={2}
-								dot={false}
-							/>
-							<Line
-								dataKey='lucroLiquido'
-								type='monotone'
-								stroke='var(--color-lucroLiquido)'
-								strokeWidth={2}
-								dot={false}
-							/>
-							<Line
-								dataKey='lucroReal'
-								type='monotone'
-								stroke='var(--color-lucroReal)'
-								strokeWidth={2}
-								dot={false}
-							/>
-							<ChartLegend content={<ChartLegendContent />} />
-						</LineChart>
-					</ChartContainer>
-				</CardContent>
-			</Card>
-			<Card className='pt-0'>
-				<CardHeader className='border-b py-5'>
-					<CardTitle>Últimos 12 meses</CardTitle>
-					<CardDescription>
-						Receitas, lucro líquido (caixa) e lucro real (CMV) — o lucro real só
-						aparece nos meses com estoque de fechamento
-					</CardDescription>
-				</CardHeader>
-				<CardContent className='px-2 pt-4 sm:px-6 sm:pt-6'>
-					<ChartContainer
-						config={chartConfig}
-						className='aspect-auto h-[250px] w-full'>
-						<LineChart
-							accessibilityLayer
-							data={tendenciaData}
-							margin={{ left: 12, right: 12 }}>
-							<CartesianGrid vertical={false} />
-							<XAxis
-								dataKey='mes'
-								tickLine={false}
-								axisLine={false}
-								tickMargin={8}
-							/>
-							<ChartTooltip
-								cursor={false}
-								content={<ChartTooltipContent indicator='dot' />}
-							/>
-							<Line
-								dataKey='receitas'
-								type='monotone'
-								stroke='var(--color-receitas)'
-								strokeWidth={2}
-								dot
-							/>
-							<Line
-								dataKey='lucroLiquido'
-								type='monotone'
-								stroke='var(--color-lucroLiquido)'
-								strokeWidth={2}
-								dot
-							/>
-							<Line
-								dataKey='lucroReal'
-								type='monotone'
-								stroke='var(--color-lucroReal)'
-								strokeWidth={2}
-								dot
-							/>
-							<ChartLegend content={<ChartLegendContent />} />
-						</LineChart>
-					</ChartContainer>
-				</CardContent>
-			</Card>
+		</Pagina>
+	);
+}
+
+/** Botões encostados para escolher uma visão (diário/acumulado…). */
+function Alternador<T extends string>({
+	valor,
+	opcoes,
+	onChange,
+}: {
+	valor: T;
+	opcoes: { valor: T; rotulo: string }[];
+	onChange: (v: T) => void;
+}) {
+	return (
+		<div className='inline-flex rounded-md border bg-background p-0.5'>
+			{opcoes.map((o) => (
+				<button
+					key={o.valor}
+					type='button'
+					onClick={() => onChange(o.valor)}
+					className={`rounded-sm px-2.5 py-1 text-sm transition-colors ${
+						valor === o.valor ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:text-foreground"
+					}`}>
+					{o.rotulo}
+				</button>
+			))}
 		</div>
+	);
+}
+
+/** Boletos em aberto hoje: o total, o que venceu e o que vence na semana. */
+function ContasAPagarCard({ contas }: { contas: Route.ComponentProps["loaderData"]["contasAPagar"] }) {
+	const aVencer = contas.total - contas.vencido - contas.proximos7Dias;
+	const partes = [
+		{ rotulo: "Vencido", valor: contas.vencido, cor: "bg-red-600" },
+		{ rotulo: "Próximos 7 dias", valor: contas.proximos7Dias, cor: "bg-amber-500" },
+		{ rotulo: "Depois", valor: Math.max(aVencer, 0), cor: "bg-blue-600" },
+	];
+	return (
+		<Card className='shadow-xs'>
+			<CardHeader>
+				<CardTitle>Contas a pagar</CardTitle>
+				<CardDescription>
+					{contas.quantidade} {contas.quantidade === 1 ? "boleto" : "boletos"} em aberto hoje
+				</CardDescription>
+				<CardAction>
+					<span className='grid size-8 place-items-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400'>
+						<HandCoins className='size-4' />
+					</span>
+				</CardAction>
+			</CardHeader>
+			<CardContent className='flex flex-1 flex-col gap-4'>
+				<p className='text-3xl font-semibold tracking-tight tabular-nums'>{formatCurrencyBRL(contas.total)}</p>
+				{contas.total > 0 ? (
+					<div className='flex h-2 overflow-hidden rounded-full bg-muted'>
+						{partes.map((p) =>
+							p.valor > 0 ? <div key={p.rotulo} className={p.cor} style={{ width: `${(p.valor / contas.total) * 100}%` }} /> : null,
+						)}
+					</div>
+				) : null}
+				<ul className='flex flex-col gap-2 text-sm'>
+					{partes.map((p) => (
+						<li key={p.rotulo} className='flex items-center justify-between gap-3'>
+							<span className='flex items-center gap-2 text-muted-foreground'>
+								<span className={`size-2 rounded-full ${p.cor}`} />
+								{p.rotulo}
+								{p.rotulo === "Vencido" && contas.quantidadeVencida > 0 ? (
+									<Badge variant='destructive' className='h-5 px-1.5 text-[10px]'>
+										{contas.quantidadeVencida}
+									</Badge>
+								) : null}
+							</span>
+							<span className='font-medium tabular-nums'>{formatCurrencyBRL(p.valor)}</span>
+						</li>
+					))}
+				</ul>
+			</CardContent>
+			<CardFooter className='text-sm'>
+				<Link to='/contas_a_pagar' className='text-muted-foreground underline-offset-4 hover:underline'>
+					Abrir contas a pagar
+				</Link>
+			</CardFooter>
+		</Card>
 	);
 }
 
@@ -892,71 +890,80 @@ function VencimentosCard({
 	const linkLista = `/contas_a_pagar?de=${de}&ate=${ate}`;
 
 	return (
-		<div className='px-4 lg:px-6'>
-			<Card
-				className={
-					itens.length > 0
-						? "border-amber-400/60 bg-amber-50/60 dark:bg-amber-950/20"
-						: undefined
-				}>
-				<CardHeader>
-					<CardDescription className='flex items-center gap-2'>
+		<Card className='border-amber-300/70 shadow-xs dark:border-amber-900/60'>
+			<CardHeader>
+				<CardTitle className='flex items-center gap-2'>
+					<span className='grid size-7 place-items-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400'>
 						<CalendarClock className='size-4' />
-						<Link to={linkLista} className='hover:underline'>
-							Vencimentos {periodo}
-						</Link>
-					</CardDescription>
-					<CardTitle className='text-xl tabular-nums font-light font-mono'>
-						{itens.length > 0
-							? formatCurrencyBRL(total)
-							: "Nada vencendo"}
-					</CardTitle>
-					{itens.length > 0 ? (
-						<CardAction>
-							<Badge variant='outline' className='whitespace-nowrap text-xs'>
-								{itens.length} {itens.length === 1 ? "título" : "títulos"}
-							</Badge>
-						</CardAction>
-					) : null}
-				</CardHeader>
-				{itens.length > 0 ? (
-					<CardContent>
-						<ul className='divide-y text-sm'>
+					</span>
+					Vencimentos {periodo}
+				</CardTitle>
+				<CardDescription>
+					{itens.length} {itens.length === 1 ? "título" : "títulos"} a pagar
+				</CardDescription>
+				<CardAction>
+					<Badge variant='outline' className='text-sm font-semibold tabular-nums'>
+						{formatCurrencyBRL(total)}
+					</Badge>
+				</CardAction>
+			</CardHeader>
+			<CardContent>
+				<div className='overflow-hidden rounded-lg border'>
+					<Table>
+						<TableHeader className='bg-muted'>
+							<TableRow>
+								{de !== ate ? <TableHead className='w-20'>Dia</TableHead> : null}
+								<TableHead>Fornecedor</TableHead>
+								<TableHead>Loja</TableHead>
+								<TableHead className='text-right'>Valor</TableHead>
+								<TableHead className='w-10' />
+							</TableRow>
+						</TableHeader>
+						<TableBody>
 							{itens.map((item) => (
-								<li key={item.id} className='flex items-center gap-3 py-2'>
-									{de !== ate && item.data ? (
-										<span className='w-20 shrink-0 text-muted-foreground'>
-											{formatarDiaVencimento(item.data)}
-										</span>
+								<TableRow key={item.id}>
+									{de !== ate ? (
+										<TableCell className='text-muted-foreground'>
+											{item.data ? formatarDiaVencimento(item.data) : "—"}
+										</TableCell>
 									) : null}
-									<span className='min-w-0 flex-1 truncate'>
-										{item.fornecedor || item.descricao || "—"}
+									<TableCell className='max-w-[320px] truncate'>
+										<span className='font-medium'>{item.fornecedor || item.descricao || "—"}</span>
 										{item.fornecedor && item.descricao ? (
 											<span className='text-muted-foreground'> · {item.descricao}</span>
 										) : null}
+									</TableCell>
+									<TableCell>
 										{item.loja ? (
-											<span className='text-muted-foreground'> · {item.loja}</span>
+											<Badge variant='outline' className='px-1.5 text-muted-foreground'>
+												{item.loja}
+											</Badge>
 										) : null}
-									</span>
-									{item.boleto ? (
-										<a
-											href={urlBoleto(item.id, item.boleto)}
-											target='_blank'
-											rel='noopener noreferrer'
-											title='Ver boleto'
-											className='text-orange-500 hover:text-orange-600'>
-											<Barcode className='size-4' />
-										</a>
-									) : null}
-									<span className='w-28 shrink-0 text-right font-mono tabular-nums'>
-										{formatCurrencyBRL(item.valor)}
-									</span>
-								</li>
+									</TableCell>
+									<TableCell className='text-right tabular-nums'>{formatCurrencyBRL(item.valor)}</TableCell>
+									<TableCell>
+										{item.boleto ? (
+											<a
+												href={urlBoleto(item.id, item.boleto)}
+												target='_blank'
+												rel='noopener noreferrer'
+												title='Ver boleto'
+												className='inline-flex rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground'>
+												<Barcode className='size-4' />
+											</a>
+										) : null}
+									</TableCell>
+								</TableRow>
 							))}
-						</ul>
-					</CardContent>
-				) : null}
-			</Card>
-		</div>
+						</TableBody>
+					</Table>
+				</div>
+			</CardContent>
+			<CardFooter className='text-sm'>
+				<Link to={linkLista} className='text-muted-foreground underline-offset-4 hover:underline'>
+					Ver na lista de contas a pagar
+				</Link>
+			</CardFooter>
+		</Card>
 	);
 }

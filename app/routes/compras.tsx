@@ -43,6 +43,7 @@ import { useFetcher, redirect } from "react-router";
 import { useState, useEffect, useRef } from "react";
 import { parseLocalDate } from "~/lib/utils";
 import { z } from "zod";
+import { TituloPagina } from "~/components/pagina";
 
 export function meta({}: Route.MetaArgs) {
 	return [{ title: "Compras" }, { name: "description", content: "Compras" }];
@@ -173,9 +174,9 @@ export default function Compras({ loaderData }: Route.ComponentProps) {
 	}, [fornecedorFetcher.state, fornecedorFetcher.data?.errors]);
 
 	return (
-		<div className='container mx-auto'>
-			<div className='mb-4 flex items-center justify-between'>
-				<h1 className='text-2xl font-bold'>Compras</h1>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
+			<div className='flex flex-wrap items-end justify-between gap-4'>
+				<TituloPagina titulo='Compras' descricao='Notas fiscais de mercadoria — a base do CMV.' />
 				<div className='flex items-center gap-2'>
 					<Button
 						type='button'

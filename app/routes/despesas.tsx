@@ -50,6 +50,7 @@ import {
 import { cn, parseLocalDate } from "~/lib/utils";
 import { z } from "zod";
 import { getFornecedores } from "~/models/fornecedor.server";
+import { TituloPagina } from "~/components/pagina";
 
 export function meta({}: Route.MetaArgs) {
 	return [{ title: "Despesas" }, { name: "description", content: "Despesas" }];
@@ -213,9 +214,9 @@ export default function Despesas({ loaderData }: Route.ComponentProps) {
 	}, [fetcher.state, fetcher.data?.errors]);
 
 	return (
-		<div className='container mx-auto'>
-			<div className='mb-4 flex items-center justify-between'>
-				<h1 className='text-2xl font-bold'>Despesas</h1>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
+			<div className='flex flex-wrap items-end justify-between gap-4'>
+				<TituloPagina titulo='Despesas' descricao='Tudo o que sai: pago e a pagar, por loja e conta.' />
 				<Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
 					<DialogTrigger asChild>
 						<Button variant='secondary'>

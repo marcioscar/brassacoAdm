@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useMatches } from "react-router";
+import { Link, useLocation, useMatches } from "react-router";
 import {
 	BanknoteArrowUp,
 	BanknoteArrowDown,
@@ -12,6 +12,7 @@ import {
 	ChartNoAxesCombined,
 	Wallet,
 	ListChecks,
+	type LucideIcon,
 } from "lucide-react";
 import {
 	Sidebar,
@@ -23,6 +24,7 @@ import {
 	SidebarMenu,
 	SidebarMenuButton,
 	SidebarMenuItem,
+	SidebarRail,
 } from "~/components/ui/sidebar";
 import {
 	Select,
@@ -34,6 +36,44 @@ import {
 import type { MesAno } from "~/lib/mes-ano";
 import { formatarMesAno, parseMesAnoValue } from "~/lib/mes-ano";
 import { useMesAnoContext } from "~/context/mes-ano-context";
+
+type ItemMenu = { titulo: string; url: string; icone: LucideIcon; cor: string };
+
+const GRUPOS: { titulo: string; itens: ItemMenu[] }[] = [
+	{
+		titulo: "Visão geral",
+		itens: [{ titulo: "Resumo", url: "/", icone: ChartColumn, cor: "text-blue-700 dark:text-blue-400" }],
+	},
+	{
+		titulo: "Lançamentos",
+		itens: [
+			{ titulo: "Receitas", url: "/receitas", icone: BanknoteArrowUp, cor: "text-blue-600" },
+			{ titulo: "Despesas", url: "/despesas", icone: BanknoteArrowDown, cor: "text-red-600" },
+			{ titulo: "Compras", url: "/compras", icone: ShoppingCart, cor: "text-emerald-600" },
+			{ titulo: "Contas a pagar", url: "/contas_a_pagar", icone: HandCoins, cor: "text-amber-600" },
+			{ titulo: "Folha", url: "/folha", icone: Users, cor: "text-teal-600" },
+		],
+	},
+	{
+		titulo: "Caixa e bancos",
+		itens: [
+			{ titulo: "Fluxo de caixa", url: "/fluxo_caixa", icone: ChartNoAxesCombined, cor: "text-indigo-600" },
+			{ titulo: "Caixa", url: "/caixa", icone: Wallet, cor: "text-emerald-600" },
+			{ titulo: "Conciliação", url: "/conciliacao", icone: ListChecks, cor: "text-sky-600" },
+		],
+	},
+	{
+		titulo: "Loja",
+		itens: [{ titulo: "Pedidos", url: "/pedidos", icone: ShoppingBag, cor: "text-violet-600" }],
+	},
+];
+
+/** Nome da tela para o topo, pelo endereço. */
+export function tituloDaTela(pathname: string) {
+	if (pathname === "/") return "Resumo";
+	for (const g of GRUPOS) for (const i of g.itens) if (i.url !== "/" && pathname.startsWith(i.url)) return i.titulo;
+	return null;
+}
 
 type FiltroMesAnoData = {
 	mesAno: MesAno;
@@ -58,6 +98,7 @@ function obterFiltroMesAno(matches: ReturnType<typeof useMatches>) {
 
 export function AppSidebar() {
 	const matches = useMatches();
+	const { pathname } = useLocation();
 	const mesAnoContext = useMesAnoContext();
 	const filtroMesAno = obterFiltroMesAno(matches);
 	const [mesAnoValue, setMesAnoValue] = useState("");
@@ -123,93 +164,28 @@ export function AppSidebar() {
 				</SidebarMenu>
 			</SidebarHeader>
 			<SidebarContent>
-				<SidebarGroup>
-					<SidebarGroupLabel>Navegação</SidebarGroupLabel>
-					<SidebarGroupContent>
-						<SidebarMenu>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/'>
-										<ChartColumn color='purple' />
-										<span>Resumo</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/despesas'>
-										<BanknoteArrowDown color='red' />
-										<span>Despesas</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/receitas'>
-										<BanknoteArrowUp color='blue' />
-										<span>Receitas</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/compras'>
-										<ShoppingCart color='green' />
-										<span>Compras</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/contas_a_pagar'>
-										<HandCoins color='orange' />
-										<span>Contas a Pagar</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/fluxo_caixa'>
-										<ChartNoAxesCombined color='green' />
-										<span>Fluxo de caixa</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/caixa'>
-										<Wallet color='green' />
-										<span>Caixa</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/conciliacao'>
-										<ListChecks color='green' />
-										<span>Conciliação</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/folha'>
-										<Users color='teal' />
-										<span>Folha</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<SidebarMenuButton asChild>
-									<Link to='/pedidos'>
-										<ShoppingBag color='purple' />
-										<span>Pedidos</span>
-									</Link>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-						</SidebarMenu>
-					</SidebarGroupContent>
-				</SidebarGroup>
+				{GRUPOS.map((grupo) => (
+					<SidebarGroup key={grupo.titulo}>
+						<SidebarGroupLabel>{grupo.titulo}</SidebarGroupLabel>
+						<SidebarGroupContent>
+							<SidebarMenu>
+								{grupo.itens.map((item) => (
+									<SidebarMenuItem key={item.url}>
+										<SidebarMenuButton
+											asChild
+											tooltip={item.titulo}
+											isActive={item.url === "/" ? pathname === "/" : pathname.startsWith(item.url)}>
+											<Link to={item.url}>
+												<item.icone className={item.cor} />
+												<span>{item.titulo}</span>
+											</Link>
+										</SidebarMenuButton>
+									</SidebarMenuItem>
+								))}
+							</SidebarMenu>
+						</SidebarGroupContent>
+					</SidebarGroup>
+				))}
 				{filtroMesAno ? (
 					<SidebarGroup>
 						<SidebarGroupLabel>Filtro</SidebarGroupLabel>
@@ -242,6 +218,7 @@ export function AppSidebar() {
 					</SidebarGroup>
 				) : null}
 			</SidebarContent>
+			<SidebarRail />
 		</Sidebar>
 	);
 }

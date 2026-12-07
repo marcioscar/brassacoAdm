@@ -20,6 +20,7 @@ import {
 } from "~/components/ui/table";
 
 import { Button } from "~/components/ui/button";
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Input } from "~/components/ui/input";
 import { filtrarPorQualquerCampo } from "~/lib/busca-tabela";
@@ -100,9 +101,9 @@ export function DataTable<TData extends { id?: string }, TValue>({
 		selectedRows.length === 1;
 
 	return (
-		<>
+		<div className="flex w-full min-w-0 max-w-full flex-col gap-3">
 			{showToolbar && (
-				<div className="mb-4 flex items-center gap-4 rounded-lg border bg-muted/50 px-4 py-3">
+				<div className="flex items-center gap-4 rounded-lg border bg-muted/50 px-4 py-3">
 					<span className="text-sm font-medium">
 						{selectedRows.length} linha(s) selecionada(s)
 					</span>
@@ -113,7 +114,7 @@ export function DataTable<TData extends { id?: string }, TValue>({
 			)}
 			{showFloatingSelection && toolbarContent}
 			{enableSearch || filterExtra ? (
-				<div className="flex flex-wrap items-center gap-2 py-4">
+				<div className="flex flex-wrap items-center gap-2">
 					{enableSearch ? (
 						<Input
 							type="search"
@@ -123,15 +124,16 @@ export function DataTable<TData extends { id?: string }, TValue>({
 								setGlobalFilter(event.target.value);
 								table.setPageIndex(0);
 							}}
-							className="max-w-sm"
+							className="max-w-sm bg-background"
 						/>
 					) : null}
 					{filterExtra}
 				</div>
 			) : null}
-			<div className="overflow-x-auto rounded-md border">
+			<div className="max-w-full overflow-hidden rounded-lg border bg-card shadow-xs">
+				<div className="overflow-x-auto">
 				<Table>
-					<TableHeader>
+					<TableHeader className="bg-muted">
 						{table.getHeaderGroups().map((headerGroup) => (
 							<TableRow key={headerGroup.id}>
 								{headerGroup.headers.map((header) => (
@@ -174,23 +176,31 @@ export function DataTable<TData extends { id?: string }, TValue>({
 						)}
 					</TableBody>
 				</Table>
-				<div className="flex items-center justify-end space-x-2 px-4 py-4">
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => table.previousPage()}
-						disabled={!table.getCanPreviousPage()}>
-						Anterior
-					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => table.nextPage()}
-						disabled={!table.getCanNextPage()}>
-						Próximo
-					</Button>
+				</div>
+				<div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm text-muted-foreground">
+					<span>
+						{table.getFilteredRowModel().rows.length}{" "}
+						{table.getFilteredRowModel().rows.length === 1 ? "registro" : "registros"}
+					</span>
+					<div className="flex items-center gap-2">
+						<span className="mr-2 font-medium text-foreground">
+							Página {table.getState().pagination.pageIndex + 1} de {Math.max(1, table.getPageCount())}
+						</span>
+						<Button variant="outline" size="icon" className="hidden size-8 lg:flex" onClick={() => table.setPageIndex(0)} disabled={!table.getCanPreviousPage()} aria-label="Primeira página">
+							<ChevronsLeft />
+						</Button>
+						<Button variant="outline" size="icon" className="size-8" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()} aria-label="Página anterior">
+							<ChevronLeft />
+						</Button>
+						<Button variant="outline" size="icon" className="size-8" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()} aria-label="Próxima página">
+							<ChevronRight />
+						</Button>
+						<Button variant="outline" size="icon" className="hidden size-8 lg:flex" onClick={() => table.setPageIndex(table.getPageCount() - 1)} disabled={!table.getCanNextPage()} aria-label="Última página">
+							<ChevronsRight />
+						</Button>
+					</div>
 				</div>
 			</div>
-		</>
+		</div>
 	);
 }

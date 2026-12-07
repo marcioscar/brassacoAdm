@@ -51,6 +51,7 @@ import {
 import { cn, parseLocalDate } from "~/lib/utils";
 import { z } from "zod";
 import { getFornecedores } from "~/models/fornecedor.server";
+import { TituloPagina } from "~/components/pagina";
 
 export function meta({}: Route.MetaArgs) {
 	return [
@@ -277,10 +278,10 @@ export default function ContasAPagar({ loaderData }: Route.ComponentProps) {
 	}, [fetcher.state, fetcher.data?.errors]);
 
 	return (
-		<div className='container mx-auto'>
-			<div className='mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
+			<div className='flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between'>
 				<div className='flex flex-wrap items-center gap-4'>
-					<h1 className='text-2xl font-bold'>Contas a Pagar</h1>
+					<TituloPagina titulo='Contas a pagar' descricao='Boletos e contas em aberto, por vencimento.' />
 					<Select
 						value={status}
 						onValueChange={(v) => atualizarParametro("status", v, "abertos")}>

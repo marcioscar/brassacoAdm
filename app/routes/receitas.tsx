@@ -41,6 +41,7 @@ import { useState, useEffect, useRef } from "react";
 import { CONTAS, LOJAS } from "~/models/receitas.constants";
 import { parseLocalDate } from "~/lib/utils";
 import { z } from "zod";
+import { TituloPagina } from "~/components/pagina";
 
 export function meta({}: Route.MetaArgs) {
 	return [{ title: "Receitas" }, { name: "description", content: "Receitas" }];
@@ -141,9 +142,9 @@ export default function Receitas({ loaderData }: Route.ComponentProps) {
 	}, [fetcher.state, fetcher.data?.errors]);
 
 	return (
-		<div className='container mx-auto'>
-			<div className='mb-4 flex items-center justify-between'>
-				<h1 className='text-2xl font-bold'>Receitas</h1>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
+			<div className='flex flex-wrap items-end justify-between gap-4'>
+				<TituloPagina titulo='Receitas' descricao='O que entrou: dinheiro, cartão e pix, por loja.' />
 				<Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
 					<DialogTrigger asChild>
 						<Button variant='secondary'>

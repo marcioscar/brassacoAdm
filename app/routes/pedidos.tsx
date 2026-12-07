@@ -13,6 +13,7 @@ import {
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { Download } from "lucide-react";
+import { TituloPagina } from "~/components/pagina";
 
 export function meta({}: Route.MetaArgs) {
 	return [{ title: "Pedidos" }, { name: "description", content: "Pedidos" }];
@@ -149,10 +150,10 @@ export default function Pedidos({ loaderData }: Route.ComponentProps) {
 	const { produtos, busca } = loaderData;
 
 	return (
-		<div className='container mx-auto'>
-			<div className='mb-4 space-y-4'>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
+			<div className='space-y-4'>
 				<div className='flex flex-wrap items-center justify-between gap-2'>
-					<h1 className='text-2xl font-bold'>Pedidos</h1>
+					<TituloPagina titulo='Pedidos' descricao='Produtos e preços do catálogo para montar pedidos.' />
 					<div className='flex items-center gap-2'>
 						<Button
 							type='button'

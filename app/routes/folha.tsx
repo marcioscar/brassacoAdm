@@ -20,6 +20,7 @@ import {
 	salvarLancamentos,
 	sincronizarDespesasFolha,
 } from "~/models/folha.server";
+import { TituloPagina } from "~/components/pagina";
 
 export function meta({}: Route.MetaArgs) {
 	return [{ title: "Folha" }, { name: "description", content: "Folha de pagamento" }];
@@ -176,8 +177,8 @@ export async function action({ request }: Route.ActionArgs) {
 export default function Folha({ loaderData }: Route.ComponentProps) {
 	const { fechamento, mesAtual, hoje } = loaderData;
 	return (
-		<div className='container mx-auto space-y-4'>
-			<h1 className='text-2xl font-bold'>Folha</h1>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
+			<TituloPagina titulo='Folha' descricao='Fechamento da folha de pagamento do mês.' />
 			<FechamentoFolha fechamento={fechamento} mesAtual={mesAtual} hoje={hoje} />
 		</div>
 	);

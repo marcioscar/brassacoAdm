@@ -252,10 +252,10 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 	}
 
 	return (
-		<div className='container mx-auto flex max-w-6xl flex-col gap-6 pb-12'>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-6 pb-12'>
 			<header className='flex flex-wrap items-end justify-between gap-4'>
 				<div>
-					<h1 className='text-2xl font-bold tracking-tight'>Conciliação</h1>
+					<h1 className='text-2xl font-semibold tracking-tight'>Conciliação</h1>
 					<p className='text-sm text-muted-foreground'>Confira o que entrou nos bancos e lance as receitas.</p>
 				</div>
 				<div className='flex flex-wrap items-center gap-2'>

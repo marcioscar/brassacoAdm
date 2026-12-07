@@ -34,6 +34,7 @@ import {
 	TableHeader,
 	TableRow,
 } from "~/components/ui/table";
+import { TituloPagina } from "~/components/pagina";
 
 export function meta({}: Route.MetaArgs) {
 	return [{ title: "Caixa" }, { name: "description", content: "Fechamentos de caixa do PDV" }];
@@ -118,9 +119,9 @@ export default function Caixa({ loaderData }: Route.ComponentProps) {
 	}
 
 	return (
-		<div className='container mx-auto flex flex-col gap-4'>
-			<div className='flex flex-wrap items-center gap-4'>
-				<h1 className='text-2xl font-bold'>Caixa</h1>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
+			<div className='flex flex-wrap items-end gap-4'>
+				<TituloPagina titulo='Caixa' descricao='Fechamentos do PDV e sangrias para confirmar.' />
 				<Select
 					value={String(dias)}
 					onValueChange={(v) => {
@@ -173,9 +174,9 @@ export default function Caixa({ loaderData }: Route.ComponentProps) {
 			</p>
 			{fetcherTodas.data?.erro ? <p className='text-sm text-red-600'>{fetcherTodas.data.erro}</p> : null}
 
-			<div className='rounded-md border'>
+			<div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
 				<Table>
-					<TableHeader>
+					<TableHeader className='bg-muted'>
 						<TableRow>
 							<TableHead>Dia</TableHead>
 							<TableHead>Loja</TableHead>

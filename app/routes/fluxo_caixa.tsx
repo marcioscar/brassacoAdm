@@ -34,6 +34,8 @@ import {
 	TableHeader,
 	TableRow,
 } from "~/components/ui/table";
+import { GradeKpis, Kpi, TituloPagina } from "~/components/pagina";
+import { ArrowDownToLine, ArrowUpFromLine, CalendarX, Landmark } from "lucide-react";
 
 export function meta({}: Route.MetaArgs) {
 	return [{ title: "Fluxo de caixa" }, { name: "description", content: "Fluxo de caixa previsto" }];
@@ -272,9 +274,9 @@ export default function FluxoCaixa({ loaderData }: Route.ComponentProps) {
 	}
 
 	return (
-		<div className='container mx-auto flex flex-col gap-4'>
-			<div className='flex flex-wrap items-center gap-4'>
-				<h1 className='text-2xl font-bold'>Fluxo de caixa</h1>
+		<div className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4'>
+			<div className='flex flex-wrap items-end gap-4'>
+				<TituloPagina titulo='Fluxo de caixa' descricao='Previsão do que entra e sai a partir de hoje.' />
 				<Select value={String(dias)} onValueChange={(v) => atualizarParametro("dias", v, "30")}>
 					<SelectTrigger className='w-[150px]'>
 						<SelectValue />
@@ -342,58 +344,59 @@ export default function FluxoCaixa({ loaderData }: Route.ComponentProps) {
 
 			<QuadroSaldos saldos={saldos} realizado={realizado} hoje={fluxo.hoje} filtroLoja={loja !== "todas"} />
 
-			<div className='grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4'>
-				<Card>
-					<CardHeader>
-						<CardDescription>Entradas previstas</CardDescription>
-						<CardTitle className='text-xl font-light font-mono tabular-nums text-green-700'>
-							{formatCurrencyBRL(totais.entradas)}
-						</CardTitle>
-						<CardDescription className='text-xs'>
+			<GradeKpis>
+				<Kpi
+					titulo='Entradas previstas'
+					icone={ArrowDownToLine}
+					tom='azul'
+					valor={formatCurrencyBRL(totais.entradas)}
+					linha={
+						<span>
 							Stone {formatCurrencyBRL(totais.stone)} · estimado {formatCurrencyBRL(totais.estimado)} · Inter{" "}
 							{formatCurrencyBRL(totais.inter)}
-						</CardDescription>
-					</CardHeader>
-				</Card>
-				<Card>
-					<CardHeader>
-						<CardDescription>Saídas previstas</CardDescription>
-						<CardTitle className='text-xl font-light font-mono tabular-nums text-red-600'>
-							{formatCurrencyBRL(totais.saidas)}
-						</CardTitle>
-						<CardDescription className='text-xs'>Contas a pagar e folha em aberto</CardDescription>
-					</CardHeader>
-				</Card>
-				<Card>
-					<CardHeader>
-						<CardDescription>{saldoInicial ? "Saldo no fim do período" : "Resultado do período"}</CardDescription>
-						<CardTitle
-							className={`text-xl font-light font-mono tabular-nums ${saldoInicial + totais.resultado < 0 ? "text-red-600" : "text-green-700"}`}>
-							{formatCurrencyBRL(saldoInicial + totais.resultado)}
-						</CardTitle>
-						<CardDescription className='text-xs'>
+						</span>
+					}
+				/>
+				<Kpi
+					titulo='Saídas previstas'
+					icone={ArrowUpFromLine}
+					tom='vermelho'
+					valor={formatCurrencyBRL(totais.saidas)}
+					linha={<span>contas a pagar e folha em aberto</span>}
+				/>
+				<Kpi
+					titulo={saldoInicial ? "Saldo no fim do período" : "Resultado do período"}
+					icone={Landmark}
+					tom={saldoInicial + totais.resultado < 0 ? "vermelho" : "verde"}
+					valor={formatCurrencyBRL(saldoInicial + totais.resultado)}
+					valorClasse={saldoInicial + totais.resultado < 0 ? "text-red-600" : ""}
+					linha={
+						<span>
 							{saldoInicial
-								? `Saldo ${formatCurrencyBRL(saldoInicial)} + entradas − saídas (${formatCurrencyBRL(totais.resultado)})`
-								: "Entradas − saídas, sem saldo de banco"}
-						</CardDescription>
-					</CardHeader>
-				</Card>
-				<Card
-					className={fluxo.atrasados.length ? "cursor-pointer hover:bg-muted/40" : undefined}
-					onClick={() => fluxo.atrasados.length && setVerAtrasados((v) => !v)}>
-					<CardHeader>
-						<CardDescription>Em atraso (fora do fluxo)</CardDescription>
-						<CardTitle className='text-base font-light font-mono tabular-nums'>
-							<span className='text-green-700'>a receber {formatCurrencyBRL(atrasoReceber)}</span>
-							<br />
-							<span className='text-red-600'>a pagar {formatCurrencyBRL(atrasoPagar)}</span>
-						</CardTitle>
-						{fluxo.atrasados.length ? (
-							<CardDescription className='text-xs'>{verAtrasados ? "Ocultar" : "Ver"} lista</CardDescription>
-						) : null}
-					</CardHeader>
-				</Card>
-			</div>
+								? `saldo ${formatCurrencyBRL(saldoInicial)} + entradas − saídas (${formatCurrencyBRL(totais.resultado)})`
+								: "entradas − saídas, sem saldo de banco"}
+						</span>
+					}
+				/>
+				<button
+					type='button'
+					className='text-left disabled:cursor-default'
+					disabled={!fluxo.atrasados.length}
+					onClick={() => setVerAtrasados((v) => !v)}>
+					<Kpi
+						titulo='Em atraso (fora do fluxo)'
+						icone={CalendarX}
+						tom='ambar'
+						valor={
+							<span className='flex flex-col text-base leading-6 font-medium'>
+								<span className='text-blue-700 dark:text-blue-400'>a receber {formatCurrencyBRL(atrasoReceber)}</span>
+								<span className='text-red-600'>a pagar {formatCurrencyBRL(atrasoPagar)}</span>
+							</span>
+						}
+						linha={fluxo.atrasados.length ? <span className='underline-offset-4 hover:underline'>{verAtrasados ? "ocultar" : "ver"} a lista</span> : null}
+					/>
+				</button>
+			</GradeKpis>
 
 			{verAtrasados ? (
 				<Card className='p-4'>
@@ -401,9 +404,9 @@ export default function FluxoCaixa({ loaderData }: Route.ComponentProps) {
 				</Card>
 			) : null}
 
-			<div className='rounded-md border'>
+			<div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
 				<Table>
-					<TableHeader>
+					<TableHeader className='bg-muted'>
 						<TableRow>
 							<TableHead>{porSemana ? "Semana" : "Dia"}</TableHead>
 							<TableHead className='text-right'>Cartões Stone</TableHead>
