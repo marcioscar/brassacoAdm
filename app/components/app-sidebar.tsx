@@ -107,22 +107,52 @@ function obterFiltroMesAno(matches: ReturnType<typeof useMatches>) {
 	};
 }
 
+/** Os grupos que a pessoa fechou, guardados no navegador para o menu lembrar. */
+const CHAVE_GRUPOS_FECHADOS = "menu-grupos-fechados";
+
+function gruposFechados(): string[] {
+	try {
+		const lido = JSON.parse(localStorage.getItem(CHAVE_GRUPOS_FECHADOS) ?? "[]");
+		return Array.isArray(lido) ? lido.filter((t): t is string => typeof t === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+function guardarGruposFechados(titulos: string[]) {
+	try {
+		localStorage.setItem(CHAVE_GRUPOS_FECHADOS, JSON.stringify(titulos));
+	} catch {
+		// Navegador sem armazenamento (modo privado): o menu só não lembra.
+	}
+}
+
 function itemAtivo(pathname: string, url: string) {
 	return url === "/" ? pathname === "/" : pathname.startsWith(url);
 }
 
 /**
- * Grupo do menu que abre e fecha pelo título, como no financeiro da Quattor.
- * O grupo da tela atual fica sempre aberto; com o menu recolhido em ícones,
- * todos aparecem (sem título não haveria onde clicar para abrir).
+ * Grupo do menu que abre e fecha pelo título, como no financeiro da Quattor, e
+ * lembra os grupos fechados entre uma visita e outra (no navegador). O grupo da
+ * tela atual fica sempre aberto; com o menu recolhido em ícones, todos
+ * aparecem (sem título não haveria onde clicar para abrir).
  */
 function Grupo({ grupo, pathname }: { grupo: (typeof GRUPOS)[number]; pathname: string }) {
 	const { state, isMobile } = useSidebar();
 	const temAtivo = grupo.itens.some((i) => itemAtivo(pathname, i.url));
 	const [aberto, setAberto] = useState(true);
+	// O servidor desenha tudo aberto; no navegador, fecha o que a pessoa fechou da última vez.
+	useEffect(() => {
+		if (gruposFechados().includes(grupo.titulo)) setAberto(false);
+	}, [grupo.titulo]);
 	const soIcones = state === "collapsed" && !isMobile;
+	function alternar(abrir: boolean) {
+		setAberto(abrir);
+		const fechados = gruposFechados().filter((t) => t !== grupo.titulo);
+		guardarGruposFechados(abrir ? fechados : [...fechados, grupo.titulo]);
+	}
 	return (
-		<Collapsible open={soIcones || aberto || temAtivo} onOpenChange={setAberto} className='group/grupo'>
+		<Collapsible open={soIcones || aberto || temAtivo} onOpenChange={alternar} className='group/grupo'>
 			<SidebarGroup className='py-1'>
 				<SidebarGroupLabel asChild>
 					<CollapsibleTrigger className='w-full text-[11px] tracking-wider uppercase hover:text-sidebar-foreground'>
