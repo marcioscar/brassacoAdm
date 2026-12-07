@@ -516,9 +516,28 @@ export type ResumoPixConta = {
 	lojas: string[];
 	qr: { total: number; achados: number; valor: number };
 	antecipado: { total: number; achados: number; valor: number };
+	/** Boletos/cobranças que o PDV deu como recebidos no período, e quantos estão no extrato. */
+	recebidos: { total: number; achados: number };
+};
+
+/** Pagamento achado no extrato para uma cobrança que o PDV diz estar vencida. */
+export type PagamentoAchado = {
+	/**
+	 * pdv_desatualizado: o próprio boleto/pix da cobrança foi pago (pelo nosso
+	 * número ou txid), e o PDV não atualizou; pago_por_fora: o cliente pagou o
+	 * mesmo valor direto na chave; mesmo_valor: há um pix do mesmo valor, de
+	 * quem não dá para saber se é o cliente.
+	 */
+	como: "pdv_desatualizado" | "pago_por_fora" | "mesmo_valor";
+	dia: string;
+	hora: string;
+	valor: number;
+	pagador: string;
 };
 
 export type CobrancaAtrasada = {
+	conta: string;
+	pagamento: PagamentoAchado | null;
 	loja: string;
 	cliente: string | null;
 	vendaNumero: number | null;
@@ -551,8 +570,22 @@ export type PixAchadoAproximado = {
 	diferenca: number;
 };
 
+/** Cobrança que o PDV marcou como recebida e não aparece no extrato. */
+export type CobrancaSemExtrato = {
+	conta: string;
+	loja: string;
+	cliente: string | null;
+	vendaNumero: number | null;
+	parcela: number;
+	parcelas: number;
+	vencimento: string;
+	valor: number;
+	tipo: string;
+};
+
 export type ConferenciaPix = {
 	resumo: ResumoPixConta[];
+	recebidosSemExtrato: CobrancaSemExtrato[];
 	naoEncontrados: PixNaoEncontrado[];
 	achadosAproximados: PixAchadoAproximado[];
 	cobrancas: CobrancaAtrasada[];
@@ -573,6 +606,11 @@ type VendaPixPdv = {
 
 type CobrancaPdv = {
 	loja: string;
+	conta?: string | null;
+	txid?: string | null;
+	nossoNumero?: string | null;
+	criadaEm?: DataBruta;
+	recebidoEm?: DataBruta;
 	tipo?: string | null;
 	situacao: string;
 	valor: number;
@@ -601,7 +639,7 @@ function palavrasDoNome(nome: string) {
 		.toUpperCase()
 		.replace(/[^A-Z ]/g, " ")
 		.split(/\s+/)
-		.filter((p) => p.length >= 2 && !PALAVRAS_DE_LIGACAO.has(p));
+		.filter((p) => p.length >= 1 && !PALAVRAS_DE_LIGACAO.has(p));
 }
 
 /**
@@ -610,6 +648,10 @@ function palavrasDoNome(nome: string) {
  * não casa com qualquer Maria).
  */
 function mesmoPagador(digitado: string, doExtrato: string) {
+	// Sem espaços, para "D G Odontologia" casar com "DG Odontologia".
+	const juntas = (n: string) => palavrasDoNome(n).join("");
+	const [ja, jb] = [juntas(digitado), juntas(doExtrato)];
+	if (ja.length >= 10 && jb.slice(0, 10) === ja.slice(0, 10)) return true;
 	const a = palavrasDoNome(digitado);
 	const b = new Set(palavrasDoNome(doExtrato));
 	if (!a.length || !b.size || !b.has(a[0])) return false;
@@ -684,6 +726,14 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 						{ situacao: "ATRASADO" },
 						// Expirado: não pode mais ser pago; só os do período, para não arrastar o histórico.
 						{ situacao: "EXPIRADO", vencimento: { $gte: dataMongo(dataDoDia(de)) } },
+						// Recebidos: os que venceram ou foram recebidos no período, para achar no extrato.
+						{
+							situacao: "RECEBIDO",
+							$or: [
+								{ vencimento: { $gte: dataMongo(dataDoDia(de)) } },
+								{ recebidoEm: { $gte: dataMongo(dataDoDia(de)) } },
+							],
+						},
 					],
 				},
 			},
@@ -698,11 +748,59 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 					vendaNumero: 1,
 					parcela: 1,
 					parcelas: 1,
+					conta: 1,
+					txid: 1,
+					nossoNumero: 1,
+					criadaEm: 1,
+					recebidoEm: 1,
 					clienteNome: { $arrayElemAt: ["$venda.clienteNome", 0] },
 				},
 			},
 		]),
 	]);
+
+	const diaDe = (v: DataBruta) => {
+		const d = lerData(v);
+		return d ? dataCivilISO(dataCivilBrasil(d)) : null;
+	};
+	const cobs = cobrancasPdv.map((k) => ({
+		conta: k.conta || CONTA_INTER_DA_LOJA[k.loja] || "",
+		loja: k.loja,
+		situacao: k.situacao,
+		tipo: k.tipo === "pix" ? "pix" : "boleto",
+		valor: Number(k.valor || 0),
+		vencimento: diaDe(k.vencimento) ?? "",
+		criadaEm: diaDe(k.criadaEm),
+		recebidoEm: diaDe(k.recebidoEm),
+		txid: k.txid?.trim() || null,
+		nossoNumero: k.nossoNumero?.trim() || null,
+		cliente: k.clienteNome?.trim() || null,
+		vendaNumero: k.vendaNumero ?? null,
+		parcela: k.parcela ?? 1,
+		parcelas: k.parcelas ?? 1,
+	}));
+	const cobrancas: CobrancaAtrasada[] = [];
+	const recebidosSemExtrato: CobrancaSemExtrato[] = [];
+	const comoAtrasada = (k: (typeof cobs)[number], pagamento: PagamentoAchado | null): CobrancaAtrasada => ({
+		conta: k.conta,
+		pagamento,
+		loja: k.loja,
+		cliente: k.cliente,
+		vendaNumero: k.vendaNumero,
+		parcela: k.parcela,
+		parcelas: k.parcelas,
+		vencimento: k.vencimento,
+		valor: k.valor,
+		situacao: k.situacao,
+		tipo: k.tipo,
+	});
+	const pagamentoDe = (como: PagamentoAchado["como"], x: CreditoInter): PagamentoAchado => ({
+		como,
+		dia: x.dia,
+		hora: x.inclusao.slice(11, 16),
+		valor: x.valor,
+		pagador: x.pagador,
+	});
 
 	for (const c of CONTAS_INTER) {
 		const creditos = lidos.porConta[c.conta];
@@ -715,6 +813,7 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 			lojas,
 			qr: { total: 0, achados: 0, valor: 0 },
 			antecipado: { total: 0, achados: 0, valor: 0 },
+			recebidos: { total: 0, achados: 0 },
 		};
 		const porTxid = new Map(creditos.filter((x) => x.txid).map((x) => [x.txid, x]));
 		const usados = new Set<string>();
@@ -755,6 +854,38 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 				} else if (p.forma === "antecipado") {
 					antecipados.push({ v, valor, dia, hora });
 				}
+			}
+		}
+
+		// Boletos e cobranças do PDV: o pagamento do próprio boleto (nosso número) ou
+		// do pix da cobrança (txid) é exato. Vem antes do antecipado, para ele não
+		// tomar esse crédito.
+		const porNossoNumero = new Map(creditos.filter((x) => x.nossoNumero).map((x) => [x.nossoNumero, x]));
+		const vencidosAbertos: (typeof cobs)[number][] = [];
+		for (const k of cobs.filter((k) => k.conta === c.conta)) {
+			const x = (k.txid && porTxid.get(k.txid)) || (k.nossoNumero && porNossoNumero.get(k.nossoNumero)) || undefined;
+			if (x) usados.add(x.id);
+			if (k.situacao === "RECEBIDO") {
+				const referencia = k.recebidoEm ?? k.vencimento;
+				const noPeriodo = (d: string | null | undefined) => d != null && d >= de && d <= ate;
+				if (!noPeriodo(referencia) && !noPeriodo(x?.dia)) continue;
+				r.recebidos.total++;
+				if (x) r.recebidos.achados++;
+				else
+					recebidosSemExtrato.push({
+						conta: k.conta,
+						loja: k.loja,
+						cliente: k.cliente,
+						vendaNumero: k.vendaNumero,
+						parcela: k.parcela,
+						parcelas: k.parcelas,
+						vencimento: k.vencimento,
+						valor: k.valor,
+						tipo: k.tipo,
+					});
+			} else if (k.vencimento && k.vencimento < hoje) {
+				if (x) cobrancas.push(comoAtrasada(k, pagamentoDe("pdv_desatualizado", x)));
+				else vencidosAbertos.push(k);
 			}
 		}
 
@@ -853,30 +984,31 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 				conferidoNoPdv: lerData(a.v.pixConferidoEm) != null,
 			});
 		}
+		// Vencidos sem o próprio pagamento: o cliente pode ter pago o mesmo valor direto
+		// na chave, depois de emitida a cobrança. Pelo nome do cliente é forte; só pelo
+		// valor (pix sem txid) fica como suspeita.
+		for (const k of vencidosAbertos) {
+			const desde = k.criadaEm ?? dataCivilISO(somarDiasCivil(dataDoDia(k.vencimento), -DIAS_ANTES_PIX_PELO_NOME));
+			const mesmos = creditos.filter(
+				(x) => !usados.has(x.id) && Math.abs(x.valor - k.valor) < 0.01 && x.dia >= desde && x.dia <= ate,
+			);
+			const perto = (x: CreditoInter, y: CreditoInter) => distanciaDias(x.dia, k.vencimento) - distanciaDias(y.dia, k.vencimento);
+			const porNome = k.cliente ? mesmos.filter((x) => mesmoPagador(k.cliente ?? "", x.pagador)).sort(perto)[0] : undefined;
+			const porValor = porNome ? undefined : mesmos.filter((x) => !x.txid).sort(perto)[0];
+			const x = porNome ?? porValor;
+			if (x) usados.add(x.id);
+			cobrancas.push(comoAtrasada(k, x ? pagamentoDe(porNome ? "pago_por_fora" : "mesmo_valor", x) : null));
+		}
+
 		r.qr.valor = arredondar(r.qr.valor);
 		r.antecipado.valor = arredondar(r.antecipado.valor);
 		resumo.push(r);
 	}
 
-	const cobrancas: CobrancaAtrasada[] = cobrancasPdv
-		.map((c) => {
-			const venc = lerData(c.vencimento);
-			return {
-				loja: c.loja,
-				cliente: c.clienteNome ?? null,
-				vendaNumero: c.vendaNumero ?? null,
-				parcela: c.parcela ?? 1,
-				parcelas: c.parcelas ?? 1,
-				vencimento: venc ? dataCivilISO(dataCivilBrasil(venc)) : "",
-				valor: Number(c.valor || 0),
-				situacao: c.situacao,
-				tipo: c.tipo === "pix" ? "pix" : "boleto",
-			};
-		})
-		.filter((c) => c.vencimento && c.vencimento < hoje)
-		.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+	cobrancas.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+	recebidosSemExtrato.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
 
 	naoEncontrados.sort((a, b) => b.dia.localeCompare(a.dia) || b.hora.localeCompare(a.hora));
 	achadosAproximados.sort((a, b) => b.dia.localeCompare(a.dia) || b.hora.localeCompare(a.hora));
-	return { resumo, naoEncontrados, achadosAproximados, cobrancas };
+	return { resumo, naoEncontrados, achadosAproximados, cobrancas, recebidosSemExtrato };
 }

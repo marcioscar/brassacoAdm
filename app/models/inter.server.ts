@@ -31,6 +31,8 @@ export type CreditoInter = {
 	cpfCnpjPagador: string;
 	/** txid do pix cobrado por QR (o PDV gera `PDV…`); vazio no pix direto na chave. */
 	txid: string;
+	/** Nosso número do boleto pago (boleto de cobrança); vazio nos outros créditos. */
+	nossoNumero: string;
 	/** Pix/boleto vindo de quem: nome, descrição do pix… para o usuário reconhecer. */
 	descricao: string;
 };
@@ -115,6 +117,7 @@ type TransacaoInter = {
 		cpfCnpjPagador?: string;
 		descricaoPix?: string;
 		txId?: string;
+		nossoNumero?: string;
 	};
 };
 
@@ -151,6 +154,7 @@ export async function creditosInter(conta: string, de: string, ate: string): Pro
 				pagador,
 				cpfCnpjPagador: (d.cpfCnpjPagador ?? "").replace(/\D/g, ""),
 				txid: (d.txId ?? "").trim(),
+				nossoNumero: (d.nossoNumero ?? "").trim(),
 				descricao: [pagador, d.descricaoPix].filter(Boolean).join(" · ") || t.descricao || t.titulo || "",
 			});
 		}

@@ -241,7 +241,8 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 	const alertasCartao =
 		conferencia.atrasadas.length + conferencia.vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA).length;
 	const pendentesPix = pix.dias.filter((d) => d.status === "pendente").length;
-	const alertasPix = conferenciaPix.naoEncontrados.length + conferenciaPix.cobrancas.length;
+	const alertasPix =
+		conferenciaPix.naoEncontrados.length + conferenciaPix.cobrancas.length + conferenciaPix.recebidosSemExtrato.length;
 
 	function mudar(param: string, valor: string, padrao: string) {
 		const params = new URLSearchParams(searchParams);
@@ -904,8 +905,9 @@ function ContaPix({ dia: d }: { dia: DiaPix }) {
 }
 
 function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix }) {
-	const { resumo, naoEncontrados, achadosAproximados, cobrancas } = conferencia;
+	const { resumo, naoEncontrados, achadosAproximados, cobrancas, recebidosSemExtrato } = conferencia;
 	const totalCobrancas = cobrancas.reduce((s, c) => s + c.valor, 0);
+	const comPagamento = cobrancas.filter((c) => c.pagamento).length;
 	const totalNaoEncontrado = naoEncontrados.reduce((s, p) => s + p.valor, 0);
 
 	return (
@@ -976,7 +978,7 @@ function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix })
 										<TableCell>
 											<Loja loja={p.loja} />
 										</TableCell>
-										<TableCell className='text-sm'>
+										<TableCell className='text-sm whitespace-normal'>
 											{p.forma === "qr" ? "QR do PDV" : "antecipado"}
 											{p.pagador ? <span className='block text-xs text-muted-foreground'>de {p.pagador}</span> : null}
 											{p.conferidoNoPdv ? (
@@ -1018,7 +1020,7 @@ function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix })
 												<TableCell>
 													<Loja loja={p.loja} />
 												</TableCell>
-												<TableCell className='text-sm'>
+												<TableCell className='text-sm whitespace-normal'>
 													{p.como === "diferenca" ? (
 														<span className='text-amber-700'>
 															entrou <Valor valor={p.creditos[0].valor} />, {p.diferenca > 0 ? "a mais" : "a menos"}{" "}
@@ -1053,54 +1055,143 @@ function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix })
 			</Alerta>
 
 			<Alerta
-				ok={cobrancas.length === 0}
-				titulo='Boletos e cobranças vencidos'
+				ok={cobrancas.length === 0 && recebidosSemExtrato.length === 0}
+				titulo='Boletos e cobranças do PDV'
 				resumo={
-					cobrancas.length === 0 ? (
-						"Nenhum boleto ou cobrança do PDV vencido sem pagamento."
-					) : (
-						<>
-							{cobrancas.length} {cobrancas.length === 1 ? "cobrança vencida" : "cobranças vencidas"} sem pagamento:{" "}
-							<Valor valor={totalCobrancas} className='font-medium text-foreground' />.
-						</>
-					)
-				}>
-				{cobrancas.length ? (
-					<Table>
-						<TableHeader>
-							<TableRow>
-								<TableHead>Vencimento</TableHead>
-								<TableHead>Cliente</TableHead>
-								<TableHead>Situação</TableHead>
-								<TableHead className='text-right'>Valor</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{cobrancas.map((c, i) => (
-								<TableRow key={`${c.loja}-${c.vendaNumero}-${c.parcela}-${i}`}>
-									<TableCell>{rotuloDia(c.vencimento)}</TableCell>
-									<TableCell className='text-sm'>
-										{c.cliente ?? "Cliente"}
-										<span className='block text-xs text-muted-foreground'>
-											{c.loja} · {c.tipo}
-											{c.vendaNumero != null ? ` · venda #${c.vendaNumero}` : ""}
-											{c.parcelas > 1 ? ` · parcela ${c.parcela}/${c.parcelas}` : ""}
-										</span>
-									</TableCell>
-									<TableCell>
-										<Badge
-											variant='outline'
-											className={c.situacao === "EXPIRADO" ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700"}>
-											{c.situacao === "EXPIRADO" ? "expirado" : "atrasado"}
-										</Badge>
-									</TableCell>
-									<TableCell className='text-right'>
-										<Valor valor={c.valor} />
-									</TableCell>
-								</TableRow>
+					<>
+						<span className='mt-1 flex flex-col gap-0.5'>
+							{resumo.map((r) => (
+								<span key={r.conta} className='flex flex-wrap gap-x-3'>
+									<span className='w-40 text-foreground'>
+										Inter {NOME_CONTA_INTER[r.conta] ?? r.conta} ({r.lojas.join(" + ")})
+									</span>
+									<span className={r.recebidos.achados < r.recebidos.total ? "text-amber-700" : ""}>
+										recebidos no extrato {r.recebidos.achados}/{r.recebidos.total}
+									</span>
+								</span>
 							))}
-						</TableBody>
-					</Table>
+						</span>
+						<span className='mt-1 block'>
+							{cobrancas.length === 0 ? (
+								"Nenhum boleto ou cobrança vencido sem pagamento."
+							) : (
+								<>
+									{cobrancas.length} {cobrancas.length === 1 ? "cobrança vencida" : "cobranças vencidas"}:{" "}
+									<Valor valor={totalCobrancas} className='font-medium text-foreground' />
+									{comPagamento ? `, ${comPagamento} com possível pagamento no extrato` : ""}.
+								</>
+							)}
+							{recebidosSemExtrato.length ? (
+								<>
+									{" "}
+									{recebidosSemExtrato.length} {recebidosSemExtrato.length === 1 ? "recebida" : "recebidas"} no PDV sem
+									crédito no extrato.
+								</>
+							) : null}
+						</span>
+					</>
+				}>
+				{cobrancas.length || recebidosSemExtrato.length ? (
+					<div className='flex flex-col gap-3'>
+						{cobrancas.length ? (
+							<div>
+								<p className='px-2 pb-1 text-sm font-medium'>Vencidas no PDV</p>
+								<Table>
+									<TableHeader>
+										<TableRow>
+											<TableHead>Vencimento</TableHead>
+											<TableHead>Cliente</TableHead>
+											<TableHead>No extrato</TableHead>
+											<TableHead className='text-right'>Valor</TableHead>
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{cobrancas.map((c, i) => (
+											<TableRow key={`${c.loja}-${c.vendaNumero}-${c.parcela}-${i}`}>
+												<TableCell>
+													{rotuloDia(c.vencimento)}
+													<span
+														className={cn(
+															"block text-xs",
+															c.situacao === "EXPIRADO" ? "text-red-700" : "text-amber-700",
+														)}>
+														{c.situacao === "EXPIRADO" ? "expirado" : "atrasado"}
+													</span>
+												</TableCell>
+												<TableCell className='text-sm whitespace-normal'>
+													{c.cliente ?? "Cliente"}
+													<span className='block text-xs text-muted-foreground'>
+														<Loja loja={c.loja} /> {c.tipo}
+														{c.vendaNumero != null ? ` · venda #${c.vendaNumero}` : ""}
+														{c.parcelas > 1 ? ` · parcela ${c.parcela}/${c.parcelas}` : ""}
+													</span>
+												</TableCell>
+												<TableCell className='text-sm whitespace-normal'>
+													{!c.pagamento ? (
+														<span className='text-red-700'>nenhum pagamento</span>
+													) : (
+														<>
+															<span className={c.pagamento.como === "mesmo_valor" ? "text-amber-700" : "text-emerald-700"}>
+																{c.pagamento.como === "pdv_desatualizado"
+																	? "pago: o PDV não atualizou"
+																	: c.pagamento.como === "pago_por_fora"
+																		? "pago pelo cliente direto na chave"
+																		: "pix de mesmo valor (confira quem pagou)"}
+															</span>
+															<span className='block text-xs text-muted-foreground'>
+																{rotuloDia(c.pagamento.dia)} {c.pagamento.hora} · {formatCurrencyBRL(c.pagamento.valor)}
+																{c.pagamento.pagador ? ` · ${c.pagamento.pagador}` : ""}
+															</span>
+														</>
+													)}
+												</TableCell>
+												<TableCell className='text-right'>
+													<Valor valor={c.valor} />
+												</TableCell>
+											</TableRow>
+										))}
+									</TableBody>
+								</Table>
+							</div>
+						) : null}
+						{recebidosSemExtrato.length ? (
+							<div>
+								<p className='px-2 pb-1 text-sm font-medium text-amber-700'>Recebidas no PDV, sem crédito no extrato</p>
+								<Table>
+									<TableHeader>
+										<TableRow>
+											<TableHead>Vencimento</TableHead>
+											<TableHead>Cliente</TableHead>
+											<TableHead className='text-right'>Valor</TableHead>
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{recebidosSemExtrato.map((c, i) => (
+											<TableRow key={`${c.loja}-${c.vendaNumero}-${c.parcela}-${i}`}>
+												<TableCell>{rotuloDia(c.vencimento)}</TableCell>
+												<TableCell className='text-sm whitespace-normal'>
+													{c.cliente ?? "Cliente"}
+													<span className='block text-xs text-muted-foreground'>
+														<Loja loja={c.loja} /> {c.tipo}
+														{c.vendaNumero != null ? ` · venda #${c.vendaNumero}` : ""}
+														{c.parcelas > 1 ? ` · parcela ${c.parcela}/${c.parcelas}` : ""}
+													</span>
+												</TableCell>
+												<TableCell className='text-right'>
+													<Valor valor={c.valor} />
+												</TableCell>
+											</TableRow>
+										))}
+									</TableBody>
+								</Table>
+							</div>
+						) : null}
+						<p className='px-2 text-xs text-muted-foreground'>
+							O boleto pago casa pelo nosso número; o pix da cobrança, pelo código. Numa vencida sem esse pagamento,
+							procura um pix do mesmo valor depois de emitida a cobrança: pelo nome do cliente é quase certo; só pelo
+							valor, confira quem pagou.
+						</p>
+					</div>
 				) : null}
 			</Alerta>
 		</div>
