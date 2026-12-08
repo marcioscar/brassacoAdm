@@ -19,6 +19,8 @@ import { DIAS_ANTES_PIX_ANTECIPADO, DIAS_ANTES_PIX_PELO_NOME, INICIO_FLUXO } fro
 import {
 	confirmarCartao,
 	lancarCobrancaStone,
+	explicarDiferencaCartao,
+	desfazerExplicacaoCartao,
 	confirmarPix,
 	getConferenciaCartao,
 	getConferenciaPix,
@@ -26,12 +28,15 @@ import {
 	getDiasPix,
 	lerExtratosInter,
 	type ConferenciaCartao,
+	type DiaVendaCartao,
 	type ConferenciaPix,
 	type DepositoMaquina,
 	type DiaCartao,
 	type DiaPix,
 } from "~/models/conciliacao.server";
 import { sincronizarStone, statusStone, type StatusMaquinaStone } from "~/models/stone.server";
+import { usuarioContexto } from "~/models/sessao.server";
+import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
 import {
@@ -92,7 +97,7 @@ function texto(formData: FormData, campo: string) {
 	return typeof v === "string" ? v.trim() : "";
 }
 
-export async function action({ request }: Route.ActionArgs) {
+export async function action({ request, context }: Route.ActionArgs) {
 	const formData = await request.formData();
 	const intent = texto(formData, "intent");
 	try {
@@ -101,6 +106,15 @@ export async function action({ request }: Route.ActionArgs) {
 		} else if (intent === "cartoes") {
 			const lista = JSON.parse(texto(formData, "itens") || "[]") as { stoneCode: string; dia: string }[];
 			for (const c of lista) await confirmarCartao(c.stoneCode, c.dia);
+		} else if (intent === "explicarDiferenca") {
+			await explicarDiferencaCartao(
+				texto(formData, "loja"),
+				texto(formData, "dia"),
+				texto(formData, "motivo"),
+				context.get(usuarioContexto).nome,
+			);
+		} else if (intent === "desfazerExplicacao") {
+			await desfazerExplicacaoCartao(texto(formData, "loja"), texto(formData, "dia"));
 		} else if (intent === "cobrancaStone") {
 			await lancarCobrancaStone(texto(formData, "stoneCode"), texto(formData, "dia"), texto(formData, "evento"));
 		} else if (intent === "pix") {
@@ -242,7 +256,7 @@ export default function Conciliacao({ loaderData }: Route.ComponentProps) {
 	const diasStone = status.reduce((s, m) => s + m.pendentes, 0);
 	const pendentesCartao = cartoes.reduce((s, d) => s + d.maquinas.filter((m) => m.status === "pendente").length, 0);
 	const alertasCartao =
-		conferencia.atrasadas.length + conferencia.vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA).length;
+		conferencia.atrasadas.length + conferencia.vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA && !v.explicacao?.vale).length;
 	const pendentesPix = pix.dias.filter((d) => d.status === "pendente").length;
 	const alertasPix =
 		conferenciaPix.naoEncontrados.length + conferenciaPix.cobrancas.length + conferenciaPix.recebidosSemExtrato.length;
@@ -670,7 +684,8 @@ function StatusCartao({ maquina, dia }: { maquina: DepositoMaquina; dia: string 
 
 function ConferenciaCartoes({ conferencia }: { conferencia: ConferenciaCartao }) {
 	const { atrasadas, vendas } = conferencia;
-	const divergentes = vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA);
+	const divergentes = vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA && !v.explicacao?.vale);
+	const explicadas = vendas.filter((v) => Math.abs(v.diferenca) >= TOLERANCIA && v.explicacao?.vale);
 	const totalAtrasado = atrasadas.reduce((s, p) => s + p.liquido, 0);
 
 	return (
@@ -744,27 +759,12 @@ function ConferenciaCartoes({ conferencia }: { conferencia: ConferenciaCartao })
 									<TableHead className='text-right'>PDV</TableHead>
 									<TableHead className='text-right'>Maquininha</TableHead>
 									<TableHead className='text-right'>Diferença</TableHead>
+									<TableHead />
 								</TableRow>
 							</TableHeader>
 							<TableBody>
 								{divergentes.map((v) => (
-									<TableRow key={`${v.dia}-${v.loja}`}>
-										<TableCell>{rotuloDia(v.dia)}</TableCell>
-										<TableCell>
-											<Loja loja={v.loja} />
-										</TableCell>
-										<TableCell className='text-right'>
-											<Valor valor={v.pdv} />
-											<span className='block text-xs text-muted-foreground'>{v.pdvVendas} vendas</span>
-										</TableCell>
-										<TableCell className='text-right'>
-											<Valor valor={v.stone} />
-											<span className='block text-xs text-muted-foreground'>{v.stoneVendas} vendas</span>
-										</TableCell>
-										<TableCell className='text-right font-medium text-amber-700'>
-											<Valor valor={v.diferenca} />
-										</TableCell>
-									</TableRow>
+									<LinhaDiferenca key={`${v.dia}-${v.loja}`} venda={v} />
 								))}
 							</TableBody>
 						</Table>
@@ -774,8 +774,114 @@ function ConferenciaCartoes({ conferencia }: { conferencia: ConferenciaCartao })
 						</p>
 					</>
 				) : null}
+				{explicadas.length ? <DiferencasExplicadas vendas={explicadas} /> : null}
 			</Alerta>
 		</div>
+	);
+}
+
+/** Um dia com diferença; "Explicar" abre, numa linha logo abaixo, o motivo. Ao salvar, sai dos avisos. */
+function LinhaDiferenca({ venda: v }: { venda: DiaVendaCartao }) {
+	const fetcher = useFetcher<typeof action>();
+	const [aberto, setAberto] = useState(false);
+	return (
+		<>
+			<TableRow className={aberto ? "border-b-0" : undefined}>
+				<TableCell>{rotuloDia(v.dia)}</TableCell>
+				<TableCell>
+					<Loja loja={v.loja} />
+				</TableCell>
+				<TableCell className='text-right'>
+					<Valor valor={v.pdv} />
+					<span className='block text-xs text-muted-foreground'>{v.pdvVendas} vendas</span>
+				</TableCell>
+				<TableCell className='text-right'>
+					<Valor valor={v.stone} />
+					<span className='block text-xs text-muted-foreground'>{v.stoneVendas} vendas</span>
+				</TableCell>
+				<TableCell className='text-right font-medium text-amber-700'>
+					<Valor valor={v.diferenca} />
+					{v.explicacao && !v.explicacao.vale ? (
+						<span className='block text-xs font-normal text-muted-foreground'>
+							mudou (explicada com <Valor valor={v.explicacao.diferenca} />)
+						</span>
+					) : null}
+				</TableCell>
+				<TableCell className='text-right'>
+					{aberto ? null : (
+						<Button size='sm' variant='outline' className='h-7 text-xs' onClick={() => setAberto(true)}>
+							Explicar
+						</Button>
+					)}
+				</TableCell>
+			</TableRow>
+			{aberto ? (
+				<TableRow className='hover:bg-transparent'>
+					<TableCell colSpan={6} className='pt-0'>
+						<fetcher.Form method='post' className='flex flex-wrap items-center gap-2'>
+							<input type='hidden' name='intent' value='explicarDiferenca' />
+							<input type='hidden' name='loja' value={v.loja} />
+							<input type='hidden' name='dia' value={v.dia} />
+							<Input
+								name='motivo'
+								required
+								autoFocus
+								defaultValue={v.explicacao?.motivo ?? ""}
+								placeholder='Motivo (ex.: pagamento de conta na máquina)'
+								className='h-8 min-w-0 flex-1 text-sm'
+							/>
+							<Button size='sm' variant='ghost' type='button' className='h-8' onClick={() => setAberto(false)}>
+								Cancelar
+							</Button>
+							<Button size='sm' type='submit' className='h-8' disabled={fetcher.state !== "idle"}>
+								{fetcher.state !== "idle" ? "Salvando…" : "Marcar como explicada"}
+							</Button>
+							{fetcher.data?.erro ? <span className='w-full text-xs text-red-600'>{fetcher.data.erro}</span> : null}
+						</fetcher.Form>
+					</TableCell>
+				</TableRow>
+			) : null}
+		</>
+	);
+}
+
+function DiferencasExplicadas({ vendas }: { vendas: DiaVendaCartao[] }) {
+	return (
+		<details className='mt-3 rounded-md border bg-muted/20 px-3 py-2 text-sm'>
+			<summary className='cursor-pointer text-muted-foreground'>
+				{vendas.length} {vendas.length === 1 ? "diferença explicada" : "diferenças explicadas"}
+			</summary>
+			<ul className='mt-2 flex flex-col divide-y'>
+				{vendas.map((v) => (
+					<DiferencaExplicada key={`${v.dia}-${v.loja}`} venda={v} />
+				))}
+			</ul>
+		</details>
+	);
+}
+
+function DiferencaExplicada({ venda: v }: { venda: DiaVendaCartao }) {
+	const fetcher = useFetcher<typeof action>();
+	return (
+		<li className='flex items-center justify-between gap-3 py-2'>
+			<span className='min-w-0'>
+				<span className='flex items-center gap-2'>
+					{rotuloDia(v.dia)} <Loja loja={v.loja} /> <Valor valor={v.diferenca} className='text-amber-700' />
+				</span>
+				<span className='block text-xs text-muted-foreground'>
+					{v.explicacao?.motivo}
+					{v.explicacao?.usuario ? ` · ${v.explicacao.usuario}` : ""}
+				</span>
+			</span>
+			<fetcher.Form method='post'>
+				<input type='hidden' name='intent' value='desfazerExplicacao' />
+				<input type='hidden' name='loja' value={v.loja} />
+				<input type='hidden' name='dia' value={v.dia} />
+				<Button size='sm' variant='ghost' className='h-7 text-xs' type='submit' disabled={fetcher.state !== "idle"}>
+					Desfazer
+				</Button>
+			</fetcher.Form>
+		</li>
 	);
 }
 

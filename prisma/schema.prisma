@@ -179,6 +179,22 @@ model stone_arquivos {
 }
 
 /// Sangrias do PDV que o usuário marcou para NÃO virar despesa (tela Caixa).
+/// Diferença de um dia entre o cartão do PDV e a maquininha da loja que o
+/// usuário marcou como explicada (Conciliação). Vale só para aquele valor de
+/// diferença: se ela mudar, o aviso volta.
+model cartao_diferencas_explicadas {
+    id          String   @id @default(auto()) @map("_id") @db.ObjectId
+    loja        String
+    /// `YYYY-MM-DD`
+    dia         String
+    diferenca   Float
+    motivo      String
+    usuario     String?
+    explicadaEm DateTime
+
+    @@index([loja, dia])
+}
+
 model sangrias_ignoradas {
     id          String   @id @default(auto()) @map("_id") @db.ObjectId
     movimentoId String

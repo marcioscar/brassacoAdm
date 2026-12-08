@@ -256,6 +256,8 @@ export type DiaVendaCartao = {
 	stoneVendas: number;
 	/** PDV − Stone. */
 	diferenca: number;
+	/** Explicação do usuário; `vale` = ainda é a mesma diferença (sai dos avisos). */
+	explicacao: { motivo: string; usuario: string | null; diferenca: number; vale: boolean } | null;
 };
 
 export type ConferenciaCartao = {
@@ -282,6 +284,90 @@ function valorCartaoPdv(v: VendaCartaoPdv) {
 	}
 	// Troca/devolução: o crédito do cliente abate o que passa no cartão.
 	return Number(v.total || 0) - Number(v.creditoUsado || 0);
+}
+
+/**
+ * Por dia de `de` a `ate`, o cartão do PDV da loja da máquina contra o que a
+ * maquininha passou (bruto, canceladas fora).
+ */
+async function compararVendasCartao(
+	m: (typeof MAQUINAS_STONE)[number],
+	de: string,
+	ate: string,
+): Promise<DiaVendaCartao[]> {
+	const vendas: DiaVendaCartao[] = [];
+	// Dia civil em Brasília: das 03:00 UTC às 03:00 UTC do dia seguinte.
+	const inicio = new Date(dataDoDia(de).getTime() + 3 * 3600_000);
+	const fim = new Date(somarDiasCivil(dataDoDia(ate), 1).getTime() + 3 * 3600_000);
+	const [doPdv, daStone] = await Promise.all([
+		consultar<VendaCartaoPdv>("vendas", [
+			{
+				$match: {
+					loja: m.loja,
+					criadaEm: { $gte: dataMongo(inicio), $lt: dataMongo(fim) },
+					forma: { $in: ["debito", "credito", "misto"] },
+					canceladaEm: null, // null também pega o campo ausente
+				},
+			},
+			{ $project: { loja: 1, criadaEm: 1, forma: 1, total: 1, creditoUsado: 1, pagamentos: 1 } },
+		]),
+		db.stone_parcelas.findMany({
+			where: { stoneCode: m.stoneCode, cancelada: false, capturaEm: { gte: inicio, lt: fim } },
+			select: { chave: true, capturaEm: true, bruto: true },
+		}),
+	]);
+
+	const porDia = new Map<string, DiaVendaCartao>();
+	const linha = (dia: string) => {
+		let l = porDia.get(dia);
+		if (!l) {
+			l = { dia, loja: m.loja, pdv: 0, pdvVendas: 0, stone: 0, stoneVendas: 0, diferenca: 0, explicacao: null };
+			porDia.set(dia, l);
+		}
+		return l;
+	};
+	for (const v of doPdv) {
+		const instante = lerData(v.criadaEm);
+		const valor = valorCartaoPdv(v);
+		if (!instante || !(valor > 0)) continue;
+		const l = linha(dataCivilISO(dataCivilBrasil(instante)));
+		l.pdv += valor;
+		l.pdvVendas++;
+	}
+	const contadas = new Set<string>();
+	for (const p of daStone) {
+		if (!p.capturaEm) continue;
+		const l = linha(dataCivilISO(dataCivilBrasil(p.capturaEm)));
+		l.stone += p.bruto; // soma de todas as parcelas = valor da venda
+		if (!contadas.has(p.chave)) {
+			contadas.add(p.chave);
+			l.stoneVendas++;
+		}
+	}
+	for (const l of porDia.values()) {
+		l.pdv = arredondar(l.pdv);
+		l.stone = arredondar(l.stone);
+		l.diferenca = arredondar(l.pdv - l.stone);
+		vendas.push(l);
+	}
+	return vendas;
+}
+
+/** Marca a diferença do dia como explicada. A diferença é recalculada aqui, não vem da tela. */
+export async function explicarDiferencaCartao(loja: string, dia: string, motivo: string, usuario: string) {
+	const m = MAQUINAS_STONE.find((x) => x.loja === loja);
+	if (!m) throw new Error(`Loja sem máquina Stone: ${loja}`);
+	if (!motivo.trim()) throw new Error("Escreva o motivo.");
+	const [linha] = (await compararVendasCartao(m, dia, dia)).filter((v) => v.dia === dia);
+	if (!linha || Math.abs(linha.diferenca) < 0.05) throw new Error("Esse dia não tem diferença.");
+	await db.cartao_diferencas_explicadas.deleteMany({ where: { loja, dia } });
+	await db.cartao_diferencas_explicadas.create({
+		data: { loja, dia, diferenca: linha.diferenca, motivo: motivo.trim(), usuario, explicadaEm: new Date() },
+	});
+}
+
+export async function desfazerExplicacaoCartao(loja: string, dia: string) {
+	await db.cartao_diferencas_explicadas.deleteMany({ where: { loja, dia } });
 }
 
 /**
@@ -326,60 +412,20 @@ export async function getConferenciaCartao(
 		}
 
 		if (ultimo < de) continue;
-		// Dia civil em Brasília: das 03:00 UTC às 03:00 UTC do dia seguinte.
-		const inicio = new Date(dataDoDia(de).getTime() + 3 * 3600_000);
-		const fim = new Date(somarDiasCivil(ultimoDia, 1).getTime() + 3 * 3600_000);
-		const [doPdv, daStone] = await Promise.all([
-			consultar<VendaCartaoPdv>("vendas", [
-				{
-					$match: {
-						loja: m.loja,
-						criadaEm: { $gte: dataMongo(inicio), $lt: dataMongo(fim) },
-						forma: { $in: ["debito", "credito", "misto"] },
-						canceladaEm: null, // null também pega o campo ausente
-					},
-				},
-				{ $project: { loja: 1, criadaEm: 1, forma: 1, total: 1, creditoUsado: 1, pagamentos: 1 } },
-			]),
-			db.stone_parcelas.findMany({
-				where: { stoneCode: m.stoneCode, cancelada: false, capturaEm: { gte: inicio, lt: fim } },
-				select: { chave: true, capturaEm: true, bruto: true },
-			}),
-		]);
+		vendas.push(...(await compararVendasCartao(m, de, ultimo)));
+	}
 
-		const porDia = new Map<string, DiaVendaCartao>();
-		const linha = (dia: string) => {
-			let l = porDia.get(dia);
-			if (!l) {
-				l = { dia, loja: m.loja, pdv: 0, pdvVendas: 0, stone: 0, stoneVendas: 0, diferenca: 0 };
-				porDia.set(dia, l);
-			}
-			return l;
-		};
-		for (const v of doPdv) {
-			const instante = lerData(v.criadaEm);
-			const valor = valorCartaoPdv(v);
-			if (!instante || !(valor > 0)) continue;
-			const l = linha(dataCivilISO(dataCivilBrasil(instante)));
-			l.pdv += valor;
-			l.pdvVendas++;
-		}
-		const contadas = new Set<string>();
-		for (const p of daStone) {
-			if (!p.capturaEm) continue;
-			const l = linha(dataCivilISO(dataCivilBrasil(p.capturaEm)));
-			l.stone += p.bruto; // soma de todas as parcelas = valor da venda
-			if (!contadas.has(p.chave)) {
-				contadas.add(p.chave);
-				l.stoneVendas++;
-			}
-		}
-		for (const l of porDia.values()) {
-			l.pdv = arredondar(l.pdv);
-			l.stone = arredondar(l.stone);
-			l.diferenca = arredondar(l.pdv - l.stone);
-			vendas.push(l);
-		}
+	// Diferenças que o usuário já explicou (só valem para o mesmo valor).
+	const explicadas = vendas.length
+		? await db.cartao_diferencas_explicadas.findMany({
+				where: { dia: { in: [...new Set(vendas.map((v) => v.dia))] } },
+			})
+		: [];
+	for (const v of vendas) {
+		const e = explicadas.find((x) => x.loja === v.loja && x.dia === v.dia);
+		if (!e) continue;
+		const vale = Math.abs(e.diferenca - v.diferenca) < 0.05;
+		v.explicacao = { motivo: e.motivo, usuario: e.usuario, diferenca: e.diferenca, vale };
 	}
 
 	return {
