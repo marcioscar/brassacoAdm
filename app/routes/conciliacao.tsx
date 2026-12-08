@@ -18,6 +18,7 @@ import { formatCurrencyBRL } from "~/lib/formatters";
 import { DIAS_ANTES_PIX_ANTECIPADO, DIAS_ANTES_PIX_PELO_NOME, INICIO_FLUXO } from "~/lib/fluxo";
 import {
 	confirmarCartao,
+	lancarCobrancaStone,
 	confirmarPix,
 	getConferenciaCartao,
 	getConferenciaPix,
@@ -100,6 +101,8 @@ export async function action({ request }: Route.ActionArgs) {
 		} else if (intent === "cartoes") {
 			const lista = JSON.parse(texto(formData, "itens") || "[]") as { stoneCode: string; dia: string }[];
 			for (const c of lista) await confirmarCartao(c.stoneCode, c.dia);
+		} else if (intent === "cobrancaStone") {
+			await lancarCobrancaStone(texto(formData, "stoneCode"), texto(formData, "dia"), texto(formData, "evento"));
 		} else if (intent === "pix") {
 			const excluir = JSON.parse(texto(formData, "excluir") || "[]") as string[];
 			await confirmarPix(texto(formData, "conta"), texto(formData, "dia"), excluir);
@@ -556,14 +559,81 @@ function ContaBancaria({ conta: c, dia }: { conta: ContaDoDia; dia: string }) {
 								<Valor valor={valor} className='font-semibold' />
 							</div>
 						) : null}
-						{Math.abs(m.previsto - m.valor) >= TOLERANCIA ? (
-							<p className='mt-1 px-2 text-xs text-amber-700' title='Soma das parcelas que a Stone previu pagar nesse dia'>
-								A Stone previa <Valor valor={m.previsto} /> para este dia.
-							</p>
-						) : null}
+						<DiferencaStone maquina={m} dia={dia} />
 					</div>
 				))}
 			</div>
+		</div>
+	);
+}
+
+/**
+ * Por que o depósito não bate com o previsto. Quando a diferença é uma cobrança
+ * da própria Stone (o aluguel da máquina, R$ 79/mês na QI e na QNE), diz isso e
+ * oferece lançar como despesa; senão, só avisa a diferença.
+ */
+function DiferencaStone({ maquina: m, dia }: { maquina: DepositoMaquina; dia: string }) {
+	const somaEventos = m.eventos.reduce((s, e) => s + e.valor, 0);
+	if (Math.abs(m.previsto - m.valor) < TOLERANCIA && m.eventos.length === 0) return null;
+	const explicado = Math.abs(m.previsto + somaEventos - m.valor) < TOLERANCIA;
+	return (
+		<div className='mt-1 flex flex-col gap-1 px-2 text-xs'>
+			<p className={explicado ? "text-muted-foreground" : "text-amber-700"} title='Soma das parcelas que a Stone previu pagar nesse dia'>
+				A Stone previa <Valor valor={m.previsto} /> para este dia
+				{explicado ? (m.eventos.length === 1 ? " e descontou:" : " e descontou/creditou:") : "."}
+			</p>
+			{m.eventos.map((e) => (
+				<CobrancaStone key={e.id} evento={e} maquina={m} dia={dia} />
+			))}
+		</div>
+	);
+}
+
+function CobrancaStone({
+	evento: e,
+	maquina: m,
+	dia,
+}: {
+	evento: DepositoMaquina["eventos"][number];
+	maquina: DepositoMaquina;
+	dia: string;
+}) {
+	const fetcher = useFetcher<typeof action>();
+	const cobranca = e.valor < 0;
+	const nome = e.descricao === "Charge" ? "Cobrança da Stone" : `${e.descricao} (Stone)`;
+	const devida = e.originalEm && e.originalEm !== dia ? ` · devida em ${e.originalEm.split("-").reverse().slice(0, 2).join("/")}, sem saldo no dia` : "";
+	return (
+		<div className='flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-50 px-2 py-1.5 dark:bg-amber-950/20'>
+			<span>
+				<b className='font-medium'>{nome}</b>{" "}
+				<span className='text-muted-foreground'>
+					{cobranca ? "(aluguel/mensalidade da máquina?)" : ""}
+					{devida}
+				</span>
+			</span>
+			<span className='flex items-center gap-2'>
+				<Valor valor={e.valor} className={cobranca ? "text-red-600" : "text-emerald-700"} />
+				{!cobranca ? null : e.lancada ? (
+					<Lancada>despesa lançada</Lancada>
+				) : (
+					<fetcher.Form method='post' className='inline-flex items-center gap-2'>
+						<input type='hidden' name='intent' value='cobrancaStone' />
+						<input type='hidden' name='stoneCode' value={m.stoneCode} />
+						<input type='hidden' name='dia' value={dia} />
+						<input type='hidden' name='evento' value={e.id} />
+						<Button
+							size='sm'
+							variant='outline'
+							className='h-7 text-xs'
+							type='submit'
+							disabled={fetcher.state !== "idle"}
+							title={`Despesa paga: conta Servicos, tipo fixo, fornecedor Stone, loja ${m.loja}`}>
+							{fetcher.state !== "idle" ? "Lançando…" : "Lançar despesa"}
+						</Button>
+						{fetcher.data?.erro ? <span className='text-red-600'>{fetcher.data.erro}</span> : null}
+					</fetcher.Form>
+				)}
+			</span>
 		</div>
 	);
 }

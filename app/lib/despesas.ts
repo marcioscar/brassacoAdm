@@ -5,5 +5,8 @@ export const CONTAS_DESPESA = [
 	"Impostos",
 	"Pessoal",
 	"Transporte",
+	"Material Loja",
+	"Despesas Financeiras",
+	"Diversos",
 	"Moacir",
 ] as const;

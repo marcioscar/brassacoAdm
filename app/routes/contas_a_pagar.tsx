@@ -66,6 +66,9 @@ const CONTAS = [
 	"Impostos",
 	"Pessoal",
 	"Transporte",
+	"Material Loja",
+	"Despesas Financeiras",
+	"Diversos",
 ] as const;
 
 const TIPOS = ["fixo", "variavel"] as const;

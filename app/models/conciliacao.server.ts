@@ -1,5 +1,6 @@
 import { db } from "~/db.server";
 import { MAQUINAS_STONE } from "~/lib/stone";
+import { completarEventosStone, type EventoStone } from "~/models/stone.server";
 import { dataCivilBrasil, dataCivilISO, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { consultar, dataMongo, lerData, type DataBruta } from "~/models/erp.server";
 import { DIAS_ANTES_PIX_ANTECIPADO, DIAS_ANTES_PIX_PELO_NOME } from "~/lib/fluxo";
@@ -37,6 +38,12 @@ export type DepositoMaquina = {
 	valorLancado: number | null;
 	/** Soma líquida das parcelas que a Stone tinha previsto pagar nesse dia. */
 	previsto: number;
+	/**
+	 * Cobranças (e créditos) da própria Stone no depósito do dia — explicam a
+	 * diferença entre `previsto` e `valor` (ex.: aluguel da máquina, R$ 79/mês).
+	 * `lancada`: já virou despesa (`origem_stone_evento`).
+	 */
+	eventos: (EventoStone & { lancada: boolean })[];
 };
 
 export type DiaCartao = {
@@ -98,6 +105,41 @@ export async function getDiasCartao(de: string, ate: string): Promise<DiaCartao[
 		}
 	}
 
+	// Arquivos baixados antes de guardarmos os eventos: só os dias em que o
+	// depósito não bate com o previsto precisam deles, e são poucos.
+	const eventosPor = new Map<string, EventoStone[]>();
+	const faltando: { stoneCode: string; data: string }[] = [];
+	for (const a of arquivos) {
+		const k = origemStone(a.stoneCode, a.data);
+		if (Array.isArray(a.eventos)) {
+			eventosPor.set(k, a.eventos as unknown as EventoStone[]);
+			continue;
+		}
+		const valor = lerDepositos(a.depositos).reduce((s, d) => s + d.valor, 0);
+		if (valor > 0 && Math.abs(valor - (previstoPor.get(k) ?? 0)) >= 0.05) faltando.push(a);
+	}
+	for (let i = 0; i < faltando.length; i += 6) {
+		await Promise.all(
+			faltando.slice(i, i + 6).map(async (a) => {
+				const ev = await completarEventosStone(a.stoneCode, a.data);
+				if (ev) eventosPor.set(origemStone(a.stoneCode, a.data), ev);
+			}),
+		);
+	}
+	const chavesEventos = [...eventosPor.entries()].flatMap(([k, evs]) =>
+		evs.map((e) => origemEventoStone(k.split("|")[0], e.id)),
+	);
+	const eventosLancados = new Set(
+		chavesEventos.length
+			? (
+					await db.despesas.findMany({
+						where: { origem_stone_evento: { in: chavesEventos } },
+						select: { origem_stone_evento: true },
+					})
+				).map((d) => d.origem_stone_evento)
+			: [],
+	);
+
 	const porDia = new Map<string, DepositoMaquina[]>();
 	for (const a of arquivos) {
 		const depositos = lerDepositos(a.depositos);
@@ -116,6 +158,10 @@ export async function getDiasCartao(de: string, ate: string): Promise<DiaCartao[
 			status: lancado != null ? "lancada" : digitadoPorDia.has(a.data) ? "manual" : "pendente",
 			valorLancado: lancado ?? null,
 			previsto: arredondar(previstoPor.get(origem) ?? 0),
+			eventos: (eventosPor.get(origem) ?? []).map((e) => ({
+				...e,
+				lancada: eventosLancados.has(origemEventoStone(a.stoneCode, e.id)),
+			})),
 		});
 		porDia.set(a.data, lista);
 	}
@@ -145,6 +191,39 @@ export async function confirmarCartao(stoneCode: string, dia: string) {
 	}
 	await db.receitas.create({
 		data: { conta: "cartao", descricao: "cartao", valor, loja: m.loja, data: dataDoDia(dia), origem_stone: origem },
+	});
+}
+
+const origemEventoStone = (stoneCode: string, eventoId: string) => `${stoneCode}|${eventoId}`;
+
+/**
+ * Lança como despesa paga uma cobrança da Stone descontada do depósito (o
+ * aluguel da máquina…): conta Servicos, tipo fixo, fornecedor Stone, na loja da
+ * máquina e no dia do depósito. O valor vem do arquivo guardado, nunca da tela;
+ * `origem_stone_evento` torna confirmar de novo inofensivo.
+ */
+export async function lancarCobrancaStone(stoneCode: string, dia: string, eventoId: string) {
+	const m = MAQUINAS_STONE.find((x) => x.stoneCode === stoneCode);
+	if (!m) throw new Error(`Máquina Stone desconhecida: ${stoneCode}`);
+	const arquivo = await db.stone_arquivos.findFirst({ where: { stoneCode, data: dia } });
+	const eventos = Array.isArray(arquivo?.eventos) ? (arquivo.eventos as unknown as EventoStone[]) : [];
+	const evento = eventos.find((e) => e.id === eventoId);
+	if (!evento || evento.valor >= 0) throw new Error("Cobrança da Stone não encontrada nesse dia.");
+	const origem = origemEventoStone(stoneCode, eventoId);
+	if (await db.despesas.findFirst({ where: { origem_stone_evento: origem } })) return;
+	const devida = evento.originalEm && evento.originalEm !== dia ? ` (devida em ${evento.originalEm.split("-").reverse().join("/")})` : "";
+	await db.despesas.create({
+		data: {
+			conta: "Servicos",
+			tipo: "fixo",
+			valor: arredondar(-evento.valor),
+			descricao: `Cobrança da Stone · máquina ${m.apelido}${devida}`,
+			fornecedor: "Stone",
+			data: dataDoDia(dia),
+			pago: true,
+			loja: m.loja,
+			origem_stone_evento: origem,
+		},
 	});
 }
 

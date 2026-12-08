@@ -48,6 +48,15 @@ type TransacaoArquivo = {
 type ArquivoConciliacao = {
 	financialTransactions?: TransacaoArquivo[];
 	financialTransactionsAccounts?: TransacaoArquivo[];
+	/** Cobranças/créditos da Stone pagos ou descontados no dia (aluguel da máquina…). */
+	financialEventAccounts?: {
+		eventId?: string | number;
+		description?: string;
+		type?: string | number;
+		paymentDate?: string;
+		originalPaymentDate?: string;
+		amount?: string | number;
+	}[];
 	payments?: {
 		id?: string | number;
 		totalAmount?: string | number;
@@ -246,10 +255,57 @@ async function gravarArquivo(m: MaquinaStone, dia: Date, arquivo: ArquivoConcili
 		capturas: capturas.length,
 		pagamentos: pagas.length,
 		depositos,
+		eventos: eventosDoArquivo(arquivo),
 	};
 	const anterior = await db.stone_arquivos.findFirst({ where: { stoneCode: m.stoneCode, data } });
 	if (anterior) await db.stone_arquivos.update({ where: { id: anterior.id }, data: registro });
 	else await db.stone_arquivos.create({ data: registro });
+}
+
+export type EventoStone = {
+	id: string;
+	/** Como a Stone chama: "Charge" (cobrança), … */
+	descricao: string;
+	tipo: number | null;
+	/** Negativo = descontado do depósito; positivo = crédito. */
+	valor: number;
+	/** Dia em que a cobrança era devida (`YYYY-MM-DD`); difere quando faltou saldo. */
+	originalEm: string | null;
+};
+
+/**
+ * Os eventos que mexeram no depósito do dia. "CrossBalance" fica de fora: é só a
+ * Stone passando o saldo de uma carteira para outra (sai de uma, entra na outra).
+ */
+function eventosDoArquivo(arquivo: ArquivoConciliacao): EventoStone[] {
+	return (arquivo.financialEventAccounts ?? [])
+		.filter((e) => e.description !== "CrossBalance" && e.eventId != null)
+		.map((e) => {
+			const original = dataStone(e.originalPaymentDate);
+			return {
+				id: String(e.eventId),
+				descricao: e.description ?? "",
+				tipo: e.type != null ? Number(e.type) : null,
+				valor: numero(e.amount),
+				originalEm: original ? dataCivilISO(original) : null,
+			};
+		});
+}
+
+/**
+ * Baixa de novo o arquivo de um dia só para guardar os eventos (arquivos
+ * baixados antes de existir o campo). Não mexe em parcelas nem depósitos.
+ */
+export async function completarEventosStone(stoneCode: string, dia: string): Promise<EventoStone[] | null> {
+	const m = MAQUINAS_STONE.find((x) => x.stoneCode === stoneCode);
+	const chave = m ? chaveDaMaquina(m) : null;
+	const data = parseDataCivilISO(dia);
+	if (!m || !chave || !data) return null;
+	const r = await baixarArquivo(m, chave, data);
+	if (!r.ok) return null;
+	const eventos = eventosDoArquivo(r.arquivo);
+	await db.stone_arquivos.updateMany({ where: { stoneCode, data: dia }, data: { eventos } });
+	return eventos;
 }
 
 /** Dias que faltam baixar de uma máquina, em ordem, até o último disponível. */

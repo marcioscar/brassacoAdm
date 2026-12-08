@@ -41,6 +41,9 @@ const CONTAS = [
 	"Impostos",
 	"Pessoal",
 	"Transporte",
+	"Material Loja",
+	"Despesas Financeiras",
+	"Diversos",
 ] as const;
 const TIPOS = ["fixo", "variavel"] as const;
 const LOJAS = ["QI", "QNE", "NRT", "SDS"] as const;

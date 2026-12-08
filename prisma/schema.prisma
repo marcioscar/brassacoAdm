@@ -28,6 +28,9 @@ model despesas {
     /// `_id` do movimento de sangria do PDV (`movimentos_caixa`) que originou
     /// esta despesa, confirmada na tela Caixa. Ausente nas manuais.
     origem_sangria String?
+    /// `STONECODE|eventId` da cobrança da Stone (aluguel da máquina etc.)
+    /// descontada de um depósito, lançada na tela Conciliação. Ausente nas manuais.
+    origem_stone_evento String?
 }
 
 type FolhaSalarios {
@@ -167,6 +170,10 @@ model stone_arquivos {
     pagamentos Int
     /// Depósitos da Stone no banco naquele dia: [{ id, valor, banco, agencia, conta }].
     depositos  Json?
+    /// Cobranças e créditos da Stone que entraram no depósito do dia (aluguel da
+    /// máquina…): [{ id, descricao, tipo, valor, originalEm }]. Ausente nos
+    /// arquivos baixados antes de existir; a Conciliação completa quando precisa.
+    eventos    Json?
 
     @@index([stoneCode, data])
 }
