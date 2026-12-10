@@ -781,6 +781,24 @@ function mesmoPagador(digitado: string, doExtrato: string) {
 	return a.length === 1 || a.slice(1).some((p) => b.has(p));
 }
 
+/**
+ * Vários pix numa venda, digitados pelo caixa no campo do pagador:
+ * "$24,00 (WESLEY) $150,00 (LUCELENA) R$ 150 (ROSA MARIA)". Devolve cada parte
+ * com valor e nome; menos de duas partes não é esse formato.
+ */
+export function partesDoPagador(texto: string | null | undefined): { valor: number; nome: string }[] {
+	if (!texto) return [];
+	const partes: { valor: number; nome: string }[] = [];
+	for (const m of texto.matchAll(/(?:R\$|\$)?\s*(\d[\d.]*(?:,\d+)?)\s*\(([^)]+)\)/gi)) {
+		const bruto = m[1];
+		// "150,000" é 150 com um zero a mais: a vírgula é a decimal; os pontos, milhar.
+		const valor = bruto.includes(",") ? Number(bruto.replaceAll(".", "").replace(",", ".")) : Number(bruto);
+		const nome = m[2].trim();
+		if (Number.isFinite(valor) && valor > 0 && nome) partes.push({ valor: arredondar(valor), nome });
+	}
+	return partes.length >= 2 ? partes : [];
+}
+
 /** Até 4 créditos que somam exatamente `alvo` (o cliente pagou em partes). */
 function somaExata(lista: CreditoInter[], alvo: number, minimo = 2): CreditoInter[] | null {
 	const alvoCentavos = Math.round(alvo * 100);
@@ -1077,7 +1095,31 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 			casar(a, "diferenca", [x]);
 			return false;
 		});
-		// 3. Pelo nome de quem pagou: perto da venda, em partes que somam o valor;
+		// 3. Vários pix escritos no campo do pagador ("$24 (WESLEY) $150 (LUCELENA)"):
+		//    cada parte é um crédito do mesmo valor, de preferência no nome dela.
+		//    Só vale se as partes somam a venda e todas foram achadas.
+		restantes = restantes.filter((a) => {
+			const partes = partesDoPagador(a.v.pixPagador);
+			if (!partes.length) return true;
+			const soma = partes.reduce((t, p) => t + p.valor, 0);
+			if (Math.abs(soma - a.valor) > DIFERENCA_PIX_TOLERADA) return true;
+			const achados: CreditoInter[] = [];
+			const tomados = new Set<string>();
+			for (const p of partes) {
+				const candidatos = (antes: number) =>
+					livres(a.dia, antes).filter((x) => !tomados.has(x.id) && Math.abs(x.valor - p.valor) < 0.01);
+				const x =
+					candidatos(DIAS_ANTES_PIX_PELO_NOME)
+						.filter((x) => mesmoPagador(p.nome, x.pagador))
+						.sort(ordem(a.dia))[0] ?? candidatos(DIAS_ANTES_PIX_ANTECIPADO).sort(ordem(a.dia))[0];
+				if (!x) return true;
+				tomados.add(x.id);
+				achados.push(x);
+			}
+			casar(a, "partes", achados);
+			return false;
+		});
+		// 4. Pelo nome de quem pagou: perto da venda, em partes que somam o valor;
 		//    senão um pix de até 30 dias antes (encomenda) ou partes nesse período.
 		restantes = restantes.filter((a) => {
 			const nome = a.v.pixPagador?.trim();
