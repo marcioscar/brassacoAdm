@@ -1,7 +1,6 @@
 import { type RouteConfig, index, layout, route } from "@react-router/dev/routes";
 
 export default [
-  route("api/alerta-vencimentos", "routes/api.alerta-vencimentos.ts"),
   route("mcp/:chave?", "routes/mcp.ts"),
   route("entrar", "routes/entrar.tsx"),
   route("sair", "routes/sair.tsx"),
