@@ -1016,8 +1016,34 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 		// tomar esse crédito.
 		const porNossoNumero = new Map(creditos.filter((x) => x.nossoNumero).map((x) => [x.nossoNumero, x]));
 		const vencidosAbertos: (typeof cobs)[number][] = [];
+		// O PDV gravou alguns boletos sem o nosso número (o Inter devolveu a linha
+		// antes dele). Esses procuram um boleto pago do mesmo valor, no nome do
+		// cliente, perto do vencimento ou do recebimento — e que não seja de outra
+		// cobrança conhecida.
+		const nossosNumerosConhecidos = new Set(cobs.map((k) => k.nossoNumero).filter(Boolean));
+		const boletoSemNumero = (k: (typeof cobs)[number]) => {
+			if (k.tipo !== "boleto" || k.nossoNumero || !k.cliente) return undefined;
+			const ref = k.recebidoEm ?? k.vencimento;
+			if (!ref) return undefined;
+			const desde = dataCivilISO(somarDiasCivil(dataDoDia(ref), -30));
+			const ate = dataCivilISO(somarDiasCivil(dataDoDia(ref), 5));
+			return creditos.find(
+				(x) =>
+					!usados.has(x.id) &&
+					x.nossoNumero &&
+					!nossosNumerosConhecidos.has(x.nossoNumero) &&
+					x.dia >= desde &&
+					x.dia <= ate &&
+					Math.abs(x.valor - k.valor) < 0.01 &&
+					mesmoPagador(k.cliente!, x.pagador || x.descricao),
+			);
+		};
 		for (const k of cobs.filter((k) => k.conta === c.conta)) {
-			const x = (k.txid && porTxid.get(k.txid)) || (k.nossoNumero && porNossoNumero.get(k.nossoNumero)) || undefined;
+			const x =
+				(k.txid && porTxid.get(k.txid)) ||
+				(k.nossoNumero && porNossoNumero.get(k.nossoNumero)) ||
+				boletoSemNumero(k) ||
+				undefined;
 			if (x) usados.add(x.id);
 			if (k.situacao === "RECEBIDO") {
 				const referencia = k.recebidoEm ?? k.vencimento;
