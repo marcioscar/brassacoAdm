@@ -89,7 +89,11 @@ Pix/boletos come from the **Inter statement** (`app/models/inter.server.ts`, sco
 
 ### Login (PDV gerentes only)
 
-Every screen requires login with the **PDV's e-mail and password, gerentes only** (`app/models/sessao.server.ts`). The password is checked by the PDV (`POST {PDV_URL}/api/financeiro/entrar`, same 5-error lockout); here there is only a signed cookie (`__financeiro`, 7 days), whose secret is `SESSION_SECRET` or, without it, derived from `PDV_API_KEY`. Every 30 min the session asks the PDV (`GET …/entrar?usuarioId=`) whether the person is still an active gerente. The guard is a **middleware** on `_layout.tsx` (`future.v8_middleware`), so it covers loaders and actions of every screen; get the user with `context.get(usuarioContexto)`. Actions sent to the PDV carry `usuario` (recorded there as "Financeiro · <nome>"). `/entrar`, `/sair` and `api/alerta-vencimentos` are outside the layout.
+Every screen requires login with the **PDV's e-mail and password, gerentes only** (`app/models/sessao.server.ts`). The password is checked by the PDV (`POST {PDV_URL}/api/financeiro/entrar`, same 5-error lockout); here there is only a signed cookie (`__financeiro`, 7 days), whose secret is `SESSION_SECRET` or, without it, derived from `PDV_API_KEY`. Every 30 min the session asks the PDV (`GET …/entrar?usuarioId=`) whether the person is still an active gerente. The guard is a **middleware** on `_layout.tsx` (`future.v8_middleware`), so it covers loaders and actions of every screen; get the user with `context.get(usuarioContexto)`. Actions sent to the PDV carry `usuario` (recorded there as "Financeiro · <nome>"). `/entrar`, `/sair`, `/mcp` and `api/alerta-vencimentos` are outside the layout.
+
+### MCP connector (read only)
+
+`/mcp/<FINANCEIRO_MCP_CHAVE>` (`app/routes/mcp.ts`, `app/models/mcp.server.ts`) is a hand-rolled MCP server (streamable HTTP, stateless, JSON responses) so Claude (Duet / claude.ai custom connector) can follow the accounts. It is outside the layout (no PDV login); the key goes in the path (or `Authorization: Bearer`), and without the env var the connector is off. Tools, all read only: `pendencias_conciliacao`, `contas_a_pagar`, `inadimplentes`, `fluxo_de_caixa`; they reuse the same model functions as the screens. Never add a tool that writes (lançar, baixa, pagar): those stay on the screens, confirmed by the user.
 
 ### Contas a receber, Inadimplentes and Vendas (via PDV)
 
