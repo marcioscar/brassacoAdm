@@ -656,6 +656,8 @@ export type PagamentoAchado = {
 	hora: string;
 	valor: number;
 	pagador: string;
+	/** Pago em vários pix (pago_por_fora): cada um; `valor` é a soma e dia/hora, o último. */
+	partes?: { dia: string; hora: string; valor: number }[];
 };
 
 export type CobrancaAtrasada = {
@@ -1217,11 +1219,39 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 				(x) => !usados.has(x.id) && Math.abs(x.valor - k.valor) < 0.01 && x.dia >= desde && x.dia <= ate,
 			);
 			const perto = (x: CreditoInter, y: CreditoInter) => distanciaDias(x.dia, k.vencimento) - distanciaDias(y.dia, k.vencimento);
-			const porNome = k.cliente ? mesmos.filter((x) => mesmoPagador(k.cliente ?? "", x.pagador)).sort(perto)[0] : undefined;
-			const porValor = porNome ? undefined : mesmos.filter((x) => !x.txid).sort(perto)[0];
-			const x = porNome ?? porValor;
-			if (x) usados.add(x.id);
-			cobrancas.push(comoAtrasada(k, x ? pagamentoDe(porNome ? "pago_por_fora" : "mesmo_valor", x) : null));
+			const doCliente = (x: CreditoInter) => mesmoPagador(k.cliente ?? "", x.pagador || x.descricao);
+			const porNome = k.cliente ? mesmos.filter(doCliente).sort(perto)[0] : undefined;
+			if (porNome) {
+				usados.add(porNome.id);
+				cobrancas.push(comoAtrasada(k, pagamentoDe("pago_por_fora", porNome)));
+				continue;
+			}
+			// O cliente pagou em vários pix na chave (ex.: 361,40 + 100,00) que somam a cobrança.
+			const partes = k.cliente
+				? somaExata(
+						creditos
+							.filter((x) => !usados.has(x.id) && !x.txid && x.valor < k.valor && x.dia >= desde && x.dia <= ate && doCliente(x))
+							.sort(perto)
+							.slice(0, 12),
+						k.valor,
+					)
+				: null;
+			if (partes) {
+				for (const x of partes) usados.add(x.id);
+				const emOrdem = [...partes].sort((a, b) => a.inclusao.localeCompare(b.inclusao));
+				const ultimo = emOrdem[emOrdem.length - 1];
+				cobrancas.push(
+					comoAtrasada(k, {
+						...pagamentoDe("pago_por_fora", ultimo),
+						valor: arredondar(partes.reduce((t, x) => t + x.valor, 0)),
+						partes: emOrdem.map((x) => ({ dia: x.dia, hora: x.inclusao.slice(11, 16), valor: x.valor })),
+					}),
+				);
+				continue;
+			}
+			const porValor = mesmos.filter((x) => !x.txid).sort(perto)[0];
+			if (porValor) usados.add(porValor.id);
+			cobrancas.push(comoAtrasada(k, porValor ? pagamentoDe("mesmo_valor", porValor) : null));
 		}
 
 		r.qr.valor = arredondar(r.qr.valor);

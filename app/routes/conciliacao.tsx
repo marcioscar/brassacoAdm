@@ -1251,11 +1251,15 @@ function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix })
 																{c.pagamento.como === "pdv_desatualizado"
 																	? "pago: o PDV não atualizou"
 																	: c.pagamento.como === "pago_por_fora"
-																		? "pago pelo cliente direto na chave"
+																		? c.pagamento.partes?.length
+																			? `pago pelo cliente direto na chave, em ${c.pagamento.partes.length} pix`
+																			: "pago pelo cliente direto na chave"
 																		: "pix de mesmo valor (confira quem pagou)"}
 															</span>
 															<span className='block text-xs text-muted-foreground'>
-																{rotuloDia(c.pagamento.dia)} {c.pagamento.hora} · {formatCurrencyBRL(c.pagamento.valor)}
+																{c.pagamento.partes?.length
+																	? c.pagamento.partes.map((x) => `${rotuloDia(x.dia)} ${x.hora} ${formatCurrencyBRL(x.valor)}`).join(" + ")
+																	: `${rotuloDia(c.pagamento.dia)} ${c.pagamento.hora} · ${formatCurrencyBRL(c.pagamento.valor)}`}
 																{c.pagamento.pagador ? ` · ${c.pagamento.pagador}` : ""}
 															</span>
 														</>
