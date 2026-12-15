@@ -53,6 +53,10 @@ function Button({
   return (
     <Comp
       data-slot="button"
+      // O Safari pula botões no Tab, a não ser que o tabIndex seja explícito; nas
+      // janelas isso prendia o foco no último campo de texto. Com asChild, quem
+      // decide é o elemento de dentro.
+      tabIndex={asChild ? undefined : 0}
       data-variant={variant}
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
