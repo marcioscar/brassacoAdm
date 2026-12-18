@@ -783,15 +783,26 @@ function mesmoPagador(digitado: string, doExtrato: string) {
 	return a.length === 1 || a.slice(1).some((p) => b.has(p));
 }
 
+const PARTE_COM_PARENTESES = /(?:R\$|\$)?\s*(\d[\d.]*(?:,\d+)?)\s*\(([^)]+)\)/gi;
+// O nome vai até o próximo "valor de" (com "e", vírgula ou "+" no meio) ou o fim.
+const PARTE_COM_DE =
+	/(?:R\$|\$)?\s*(\d[\d.]*(?:,\d+)?)\s*d[eao]\s+(.+?)(?=\s*(?:\se\s|[,;+/])?\s*(?:R\$|\$)?\s*\d[\d.]*(?:,\d+)?\s*d[eao]\s|\s*$)/gi;
+
 /**
  * Vários pix numa venda, digitados pelo caixa no campo do pagador:
- * "$24,00 (WESLEY) $150,00 (LUCELENA) R$ 150 (ROSA MARIA)". Devolve cada parte
- * com valor e nome; menos de duas partes não é esse formato.
+ * "$24,00 (WESLEY) $150,00 (LUCELENA) R$ 150 (ROSA MARIA)" ou
+ * "500,00 de Mercado da Bebida e 24,40 de Wesley Alves". Devolve cada parte com
+ * valor e nome; menos de duas partes não é nenhum desses formatos.
  */
 export function partesDoPagador(texto: string | null | undefined): { valor: number; nome: string }[] {
 	if (!texto) return [];
+	const comParenteses = lerPartes(texto, PARTE_COM_PARENTESES);
+	return comParenteses.length ? comParenteses : lerPartes(texto, PARTE_COM_DE);
+}
+
+function lerPartes(texto: string, formato: RegExp): { valor: number; nome: string }[] {
 	const partes: { valor: number; nome: string }[] = [];
-	for (const m of texto.matchAll(/(?:R\$|\$)?\s*(\d[\d.]*(?:,\d+)?)\s*\(([^)]+)\)/gi)) {
+	for (const m of texto.matchAll(formato)) {
 		const bruto = m[1];
 		// "150,000" é 150 com um zero a mais: a vírgula é a decimal; os pontos, milhar.
 		const valor = bruto.includes(",") ? Number(bruto.replaceAll(".", "").replace(",", ".")) : Number(bruto);
@@ -1123,7 +1134,8 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 			casar(a, "diferenca", [x]);
 			return false;
 		});
-		// 3. Vários pix escritos no campo do pagador ("$24 (WESLEY) $150 (LUCELENA)"):
+		// 3. Vários pix escritos no campo do pagador ("$24 (WESLEY) $150 (LUCELENA)"
+		//    ou "500 de MERCADO e 24,40 de WESLEY"):
 		//    cada parte é um crédito do mesmo valor, de preferência no nome dela.
 		//    Só vale se as partes somam a venda e todas foram achadas.
 		restantes = restantes.filter((a) => {
