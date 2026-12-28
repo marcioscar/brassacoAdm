@@ -3,7 +3,7 @@ import { MAQUINAS_STONE } from "~/lib/stone";
 import { completarEventosStone, type EventoStone } from "~/models/stone.server";
 import { dataCivilBrasil, dataCivilISO, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { consultar, dataMongo, lerData, type DataBruta } from "~/models/erp.server";
-import { DIAS_ANTES_PIX_ANTECIPADO, DIAS_ANTES_PIX_PELO_NOME } from "~/lib/fluxo";
+import { DIAS_ANTES_PIX_ANTECIPADO, DIAS_ANTES_PIX_PELO_NOME, DIAS_DEPOIS_PIX_PELO_DOCUMENTO } from "~/lib/fluxo";
 import {
 	CONTA_INTER_DA_LOJA,
 	CONTAS_INTER,
@@ -677,9 +677,10 @@ export type CobrancaAtrasada = {
 
 /**
  * Pix antecipado achado fora da regra exata: diferença de centavos, pago em
- * partes, ou pelo nome, bem antes da venda (encomenda).
+ * partes, pelo nome, bem antes da venda (encomenda), ou pelo CPF/CNPJ do cliente
+ * (pago depois da venda, ou um pix só para várias vendas).
  */
-export type ComoAchado = "diferenca" | "partes" | "antes";
+export type ComoAchado = "diferenca" | "partes" | "antes" | "documento";
 
 export type PixAchadoAproximado = {
 	conta: string;
@@ -691,7 +692,7 @@ export type PixAchadoAproximado = {
 	pagador: string | null;
 	como: ComoAchado;
 	creditos: { dia: string; hora: string; valor: number; pagador: string }[];
-	/** Soma dos créditos − valor da venda. */
+	/** Soma dos créditos − valor da venda (ou das vendas pagas juntas num pix só). */
 	diferenca: number;
 };
 
@@ -726,6 +727,7 @@ type VendaPixPdv = {
 	pagamentos?: { forma: string; valor: number }[] | null;
 	pixTxid?: string | null;
 	pixPagador?: string | null;
+	clienteCpfCnpj?: string | null;
 	pixConferidoEm?: DataBruta;
 };
 
@@ -812,8 +814,8 @@ function lerPartes(texto: string, formato: RegExp): { valor: number; nome: strin
 	return partes.length >= 2 ? partes : [];
 }
 
-/** Até 4 créditos que somam exatamente `alvo` (o cliente pagou em partes). */
-function somaExata(lista: CreditoInter[], alvo: number, minimo = 2): CreditoInter[] | null {
+/** Até 4 itens (créditos ou vendas) que somam exatamente `alvo`: pago em partes, ou várias vendas num pix só. */
+function somaExata<T extends { valor: number }>(lista: T[], alvo: number, minimo = 2): T[] | null {
 	const alvoCentavos = Math.round(alvo * 100);
 	const valores = lista.map((x) => Math.round(x.valor * 100));
 	function busca(inicio: number, resto: number, escolhidos: number[]): number[] | null {
@@ -883,6 +885,7 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 							pagamentos: 1,
 							pixTxid: 1,
 							pixPagador: 1,
+							clienteCpfCnpj: 1,
 							pixConferidoEm: 1,
 						},
 					},
@@ -1083,7 +1086,7 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 		}
 
 		// Depois dos QR, para um antecipado não roubar o crédito de um pix com txid.
-		// Três passadas, da regra mais segura para a mais solta, para a mais solta não
+		// Várias passadas, da regra mais segura para a mais solta, para a mais solta não
 		// tomar um crédito que casa exatamente com outra venda.
 		const janela = (dia: string, antes: number) => ({
 			desde: dataCivilISO(somarDiasCivil(dataDoDia(dia), -antes)),
@@ -1098,7 +1101,12 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 			Number(Boolean(x.txid)) - Number(Boolean(y.txid)) || distanciaDias(x.dia, dia) - distanciaDias(y.dia, dia);
 
 		let restantes = antecipados;
-		const casar = (a: (typeof antecipados)[number], como: ComoAchado | null, usadosAgora: CreditoInter[]) => {
+		const casar = (
+			a: (typeof antecipados)[number],
+			como: ComoAchado | null,
+			usadosAgora: CreditoInter[],
+			valorPago = a.valor,
+		) => {
 			for (const x of usadosAgora) usados.add(x.id);
 			r.antecipado.achados++;
 			if (!como) return;
@@ -1112,9 +1120,67 @@ export async function getConferenciaPix(de: string, ate: string, lidos: Extratos
 				pagador: a.v.pixPagador?.trim() || null,
 				como,
 				creditos: usadosAgora.map((x) => ({ dia: x.dia, hora: x.inclusao.slice(11, 16), valor: x.valor, pagador: x.pagador })),
-				diferenca: arredondar(usadosAgora.reduce((t, x) => t + x.valor, 0) - a.valor),
+				diferenca: arredondar(usadosAgora.reduce((t, x) => t + x.valor, 0) - valorPago),
 			});
 		};
+
+		// 0. Pelo CPF/CNPJ do cliente da venda, igual ao de quem pagou: é a mesma pessoa,
+		//    então vale também o pix feito até 30 dias depois. Primeiro o mesmo valor
+		//    perto da venda, depois o mesmo valor mais tarde (para uma venda não paga não
+		//    tomar o pix da seguinte), depois um pix só para várias vendas, depois em partes.
+		const documentoDe = (a: (typeof antecipados)[number]) => (a.v.clienteCpfCnpj ?? "").replace(/\D/g, "");
+		const doDocumento = (a: (typeof antecipados)[number], diasDepois: number) => {
+			const doc = documentoDe(a);
+			if (!doc) return [];
+			const desde = dataCivilISO(somarDiasCivil(dataDoDia(a.dia), -DIAS_ANTES_PIX_ANTECIPADO));
+			const limite = dataCivilISO(somarDiasCivil(dataDoDia(a.dia), diasDepois));
+			return creditos
+				.filter(
+					(x) =>
+						!usados.has(x.id) &&
+						!x.txid &&
+						!x.nossoNumero &&
+						x.cpfCnpjPagador === doc &&
+						x.dia >= desde &&
+						x.dia <= limite,
+				)
+				.sort(ordem(a.dia));
+		};
+		for (const diasDepois of [1, DIAS_DEPOIS_PIX_PELO_DOCUMENTO]) {
+			restantes = restantes.filter((a) => {
+				const x = doDocumento(a, diasDepois).find((x) => Math.abs(x.valor - a.valor) < 0.01);
+				if (!x) return true;
+				casar(a, diasDepois === 1 ? null : "documento", [x]);
+				return false;
+			});
+		}
+		const pagasJuntas = new Set<(typeof antecipados)[number]>();
+		for (const a of restantes) {
+			if (pagasJuntas.has(a)) continue;
+			for (const x of doDocumento(a, DIAS_DEPOIS_PIX_PELO_DOCUMENTO)) {
+				const outras = restantes.filter(
+					(b) =>
+						b !== a &&
+						!pagasJuntas.has(b) &&
+						documentoDe(b) === documentoDe(a) &&
+						doDocumento(b, DIAS_DEPOIS_PIX_PELO_DOCUMENTO).includes(x),
+				);
+				const resto = somaExata(outras.slice(0, 12), x.valor - a.valor, 1);
+				if (!resto) continue;
+				for (const b of [a, ...resto]) {
+					casar(b, "documento", [x], x.valor);
+					pagasJuntas.add(b);
+				}
+				break;
+			}
+		}
+		restantes = restantes.filter((a) => {
+			if (pagasJuntas.has(a)) return false;
+			const partes = somaExata(doDocumento(a, DIAS_DEPOIS_PIX_PELO_DOCUMENTO).slice(0, 12), a.valor);
+			if (!partes) return true;
+			casar(a, "documento", partes);
+			return false;
+		});
 
 		// 1. Mesmo valor, de até 7 dias antes a um dia depois.
 		restantes = restantes.filter((a) => {

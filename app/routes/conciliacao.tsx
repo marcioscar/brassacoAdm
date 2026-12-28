@@ -15,7 +15,12 @@ import { cn } from "~/lib/utils";
 import type { Route } from "./+types/conciliacao";
 import { dataCivilISO, obterHojeDataCivilUTC, parseDataCivilISO, somarDiasCivil } from "~/lib/mes-ano";
 import { formatCurrencyBRL } from "~/lib/formatters";
-import { DIAS_ANTES_PIX_ANTECIPADO, DIAS_ANTES_PIX_PELO_NOME, INICIO_FLUXO } from "~/lib/fluxo";
+import {
+	DIAS_ANTES_PIX_ANTECIPADO,
+	DIAS_ANTES_PIX_PELO_NOME,
+	DIAS_DEPOIS_PIX_PELO_DOCUMENTO,
+	INICIO_FLUXO,
+} from "~/lib/fluxo";
 import {
 	confirmarCartao,
 	lancarCobrancaStone,
@@ -1163,7 +1168,8 @@ function ConferenciaPixBoletos({ conferencia }: { conferencia: ConferenciaPix })
 						<p className='px-2 text-xs text-muted-foreground'>
 							O QR casa pelo código da cobrança. O antecipado pelo valor, de até {DIAS_ANTES_PIX_ANTECIPADO} dias antes da
 							venda a um dia depois, aceitando até R$ 1,00 de diferença; ou pelo nome de quem pagou, em partes ou até{" "}
-							{DIAS_ANTES_PIX_PELO_NOME} dias antes. Não encontrado: o cliente pode ter pago em outra conta ou não ter
+							{DIAS_ANTES_PIX_PELO_NOME} dias antes; ou pelo CPF/CNPJ do cliente da venda, até{" "}
+							{DIAS_DEPOIS_PIX_PELO_DOCUMENTO} dias depois. Não encontrado: o cliente pode ter pago em outra conta ou não ter
 							pago.
 						</p>
 					</div>

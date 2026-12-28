@@ -15,3 +15,9 @@ export const DIAS_ANTES_PIX_ANTECIPADO = 7;
  * da venda (encomenda paga adiantado). O extrato é lido desde então.
  */
 export const DIAS_ANTES_PIX_PELO_NOME = 30;
+
+/**
+ * Até quantos dias depois da venda um pix "antecipado" ainda casa com ela, quando
+ * quem pagou tem o mesmo CPF/CNPJ do cliente da venda (o cliente que paga depois).
+ */
+export const DIAS_DEPOIS_PIX_PELO_DOCUMENTO = 30;
